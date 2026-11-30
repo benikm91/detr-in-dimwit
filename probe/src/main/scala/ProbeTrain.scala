@@ -61,7 +61,7 @@ def probeTranscriber(frozen: Frozen, corpus: FloorplanCorpus, size: String, read
     val probe = AttentiveProbe(probeParams)
     zipvmap(Axis[Plan])(states, present)(probe(_, _))
 
-  def gradientStep(frozenParams: frozen.Params, state: ProbeState, split: (Tensor4[Plan, Width, Height, Channel, Float32], frozen.Records, Tensor1[Plan, Int32]), at: Tensor1[Plan, Int32]): ProbeState =
+  def gradientStep(frozenParams: frozen.Params, split: (Tensor4[Plan, Width, Height, Channel, Float32], frozen.Records, Tensor1[Plan, Int32]), at: Tensor1[Plan, Int32], state: ProbeState): ProbeState =
     val (images, records, answers) = split
     val wanted = answers.slice(Axis[Plan].at(at))
     val (cost, gradients) = Autodiff.valueAndGrad: (probeParams: AttentiveProbe.Params[Float32]) =>
@@ -70,7 +70,7 @@ def probeTranscriber(frozen: Frozen, corpus: FloorplanCorpus, size: String, read
     .apply(state.params)
     val (params, optimizerState) = optimizer.update(gradients, state.params, state.optimizerState)
     ProbeState(params, optimizerState, cost)
-  val jitGradientStep = jit(gradientStep)
+  val jitGradientStep = jitDonatingUnsafe(gradientStep)
   val jitScores = jit(scores)
 
   val csv = Path.of(Runs.outputDir, s"probe-${frozen.name}-${corpus.name}-$size.csv")
@@ -82,7 +82,7 @@ def probeTranscriber(frozen: Frozen, corpus: FloorplanCorpus, size: String, read
     val trained = (0 until ProbeSteps).iterator
       .map(step => indices((step * BatchSize until (step + 1) * BatchSize).map(_ % trainDrawn.size)))
       .foldLeft(ProbeState(initialParams, optimizer.init(initialParams), 0f)): (state, at) =>
-        jitGradientStep(frozen.params, state, (trainImages, trainReads, trainAnswers), at)
+        jitGradientStep(frozen.params, (trainImages, trainReads, trainAnswers), at, state)
 
     val testAnswers = testDrawn.map(task.answer)
     val predicted = testAnswers.indices.grouped(BatchSize).flatMap: at =>
