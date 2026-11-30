@@ -20,7 +20,7 @@ lazy val munit = "org.scalameta" %% "munit" % "1.0.0" % Test
 
 lazy val root = project
   .in(file("."))
-  .aggregate(dataset, syntheticFloorplansDataset, documentEncoder, detr, detrBucket, d2s, d2g, d2seq, d2tok, d2gtok)
+  .aggregate(dataset, syntheticFloorplansDataset, documentEncoder, detr, detrBucket, d2s, d2g, d2seq, d2tok, d2gtok, probe)
   .settings(
     name := "detr-root",
     publish / skip := true
@@ -109,4 +109,10 @@ lazy val d2gtok = project
   .in(file("d2gtok"))
   .dependsOn(d2tok, d2g) // d2g's relationships, written on top of the nodes d2tok writes.
   .settings(name := "d2gtok")
+  .settings(modelSettings)
+
+lazy val probe = project
+  .in(file("probe"))
+  .dependsOn(d2tok, d2g) // Questions about whole plans, read off the states of a frozen d2g or d2tok-graph.
+  .settings(name := "probe")
   .settings(modelSettings)
