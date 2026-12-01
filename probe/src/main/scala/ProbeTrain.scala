@@ -57,9 +57,9 @@ def probeTranscriber(frozen: Frozen, corpus: FloorplanCorpus, size: String, read
 
   def scores(probeParams: AttentiveProbe.Params[Float32], frozenParams: frozen.Params, split: (Tensor4[Plan, Width, Height, Channel, Float32], frozen.Records), at: Tensor1[Plan, Int32]): Tensor2[Plan, Answer, Float32] =
     val (images, records) = split
-    val (states, present) = frozen.states(reading)(frozenParams, images, records, at)
+    val (states, holds) = frozen.states(reading)(frozenParams, images, records, at)
     val probe = AttentiveProbe(probeParams)
-    zipvmap(Axis[Plan])(states, present)(probe(_, _))
+    zipvmap(Axis[Plan])(states, holds)(probe(_, _))
 
   def gradientStep(frozenParams: frozen.Params, split: (Tensor4[Plan, Width, Height, Channel, Float32], frozen.Records, Tensor1[Plan, Int32]), at: Tensor1[Plan, Int32], state: ProbeState): ProbeState =
     val (images, records, answers) = split
@@ -77,7 +77,7 @@ def probeTranscriber(frozen: Frozen, corpus: FloorplanCorpus, size: String, read
   if !Files.exists(csv) then Files.writeString(csv, "model,corpus,size,step,reading,input,plans,depth,seed,task,accuracy,commonest\n")
 
   Task.values.foreach: task =>
-    val initialParams = AttentiveProbe.Params.init(depth, ProbeHeads, frozen.features, task.answers, probeKey)
+    val initialParams = AttentiveProbe.Params.init(depth, ProbeHeads, frozen.features, reading.sources, task.answers, probeKey)
     val trainAnswers = Tensor1(Axis[Plan], VType[Int32]).fromArray(trainDrawn.map(task.answer).toArray)
     val trained = (0 until ProbeSteps).iterator
       .map(step => indices((step * BatchSize until (step + 1) * BatchSize).map(_ % trainDrawn.size)))

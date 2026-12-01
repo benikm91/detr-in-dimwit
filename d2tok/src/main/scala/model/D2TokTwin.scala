@@ -36,8 +36,14 @@ class D2TokTwin[V: IsFloating](params: D2TokTwin.Params[V]):
   ): (Tensor2[Token, Word, V], Tensor2[Token, Word, V]) =
     val encoded = nodes.encodeDocument(document)
     val carried = nodes.carried(encoded, readNodes)
-    val related = decoder(encoded, asNodeWords(carried), readableNodeWords(carried, nodeWordCount), wordPosition(readRelationships.vmap(Axis[Token])(embedWord)))
-    (nodes.scored(carried), related.vmap(Axis[Token])(nextWord))
+    (nodes.scored(carried), related(encoded, carried, nodeWordCount, readRelationships).vmap(Axis[Token])(nextWord))
+
+  /** Every relationship word the relationship decoder reads, `readRelationships`, as it carries it,
+    * having read the words before it, the `encodedDocument` and the first `nodeWordCount` node words
+    * the node decoder `carried`.
+    */
+  def related(encodedDocument: Tensor2[Patch, Embedding, V], carried: Tensor2[Token, Embedding, V], nodeWordCount: Tensor0[Int32], readRelationships: Tensor1[Token, Int32]): Tensor2[Token, Embedding, V] =
+    decoder(encodedDocument, asNodeWords(carried), readableNodeWords(carried, nodeWordCount), wordPosition(readRelationships.vmap(Axis[Token])(embedWord)))
 
   private def asNodeWords(carried: Tensor2[Token, Embedding, V]): Tensor2[NodeToken, Embedding, V] =
     carried.relabel(Axis[Token] -> Axis[NodeToken])

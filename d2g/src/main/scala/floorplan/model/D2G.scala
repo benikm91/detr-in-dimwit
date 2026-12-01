@@ -66,12 +66,7 @@ class D2G[V: IsFloating](params: D2G.Params[V]):
     val (carriedNodes, nodes) = set.predict(encodedDocument, taken.nodes, nodeQueryIds)
 
     val nodeSource = NodeSource(carriedNodes, !(taken.nodes.nodeClass elementEquals_! FloorplanClass.NoNode.id))
-    val (_, answeredEdges) =
-      val takenEdges = edgePosition(embedEdges(taken.edges, carriedNodes))
-      val queryEdges = params.edges.queries.slice(Axis[PoolQuery].at(edgeQueryIds)) // take queries and broadcast along context
-        .vmap(Axis[PoolQuery]): query =>
-          edgePosition(query.broadcastTo(takenEdges.shape))
-      edgeDecoder.forTraining(encodedDocument, nodeSource, takenEdges, queryEdges)
+    val (_, answeredEdges) = edgesDecoded(encodedDocument, nodeSource, taken.edges, edgeQueryIds)
 
     val (relationship, subject, obj) =
       answeredEdges.vmap(Axis[PoolQuery]): answered =>
@@ -79,6 +74,36 @@ class D2G[V: IsFloating](params: D2G.Params[V]):
         (scored.relationship, scored.subject, scored.obj)
 
     Scores(nodes, EdgeQueryLogits(relationship, subject, obj))
+
+  /** The taken nodes and the taken relationships as the two decoders carry them, and each asked
+    * query of either as its decoder carries it at every slot, before the heads read off what it
+    * answers there.
+    */
+  def decoded(
+      encodedDocument: Tensor2[Patch, Embedding, V],
+      taken: FloorplanRecord[Node, Edge],
+      nodeQueryIds: Tensor1[PoolQuery, Int32],
+      edgeQueryIds: Tensor1[PoolQuery, Int32]
+  ): (Tensor2[Node, Embedding, V], Tensor3[PoolQuery, Node, Embedding, V], Tensor2[Edge, Embedding, V], Tensor3[PoolQuery, Edge, Embedding, V]) =
+    val (carriedNodes, answeringNodes) = set.decoded(encodedDocument, taken.nodes, nodeQueryIds)
+    val nodeSource = NodeSource(carriedNodes, !(taken.nodes.nodeClass elementEquals_! FloorplanClass.NoNode.id))
+    val (carriedEdges, answeringEdges) = edgesDecoded(encodedDocument, nodeSource, taken.edges, edgeQueryIds)
+    (carriedNodes, answeringNodes, carriedEdges, answeringEdges)
+
+  /** The taken relationships between `nodes` as the edge decoder carries them, and each asked query
+    * as it carries it at every slot.
+    */
+  private def edgesDecoded(
+      encodedDocument: Tensor2[Patch, Embedding, V],
+      nodes: NodeSource[Embedding, V],
+      taken: FloorplanEdges[Edge],
+      edgeQueryIds: Tensor1[PoolQuery, Int32]
+  ): (Tensor2[Edge, Embedding, V], Tensor3[PoolQuery, Edge, Embedding, V]) =
+    val takenEdges = edgePosition(embedEdges(taken, nodes.nodeEmbeddings))
+    val queryEdges = params.edges.queries.slice(Axis[PoolQuery].at(edgeQueryIds)) // take queries and broadcast along context
+      .vmap(Axis[PoolQuery]): query =>
+        edgePosition(query.broadcastTo(takenEdges.shape))
+    edgeDecoder.forTraining(encodedDocument, nodes, takenEdges, queryEdges)
 
   /** Every edge decoder block's keys and values of the encoded document and of the written `nodes`,
     * which every relationship step reads.

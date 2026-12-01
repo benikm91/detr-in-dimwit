@@ -11,23 +11,26 @@
 #
 # Probes the newest checkpoint of a trained d2g, d2tok-graph or d2tok-twin run for every task of
 # `probe.Task`, and appends each task's test accuracy to `probe-<model>-<corpus>-<size>.csv`.
+# MODEL=d2g-prediction reads a d2g run at the query rows of its decoders instead of the rows they
+# write.
 #
 #   MODEL=d2tok-graph CORPUS=synthetic-floorplans-furnished SIZE=s-deep ORDER=walls-first RELATIONSHIP_ORDER=by-kind \
 #   RUN_DIR=$HOME/.detr-cache/output/furnished-d2tok-graph-walls-first-by-kind-f32-seed0 \
-#   READING=decoder INPUT=transcribed PLANS=1000 \
+#   READING=nodes INPUT=transcribed PLANS=1000 \
 #   CACHE_DIR=$HOME/.detr-cache/corpora OUTPUT_DIR=$HOME/.detr-cache/output/probes \
 #     sbatch runs/probe.sh
 #
 # RUN_DIR is the OUTPUT_DIR the run was trained into; its checkpoints are read from there.
-# READING is encoder, decoder, both or, for d2g, prediction: which of the model's states the probe
-# reads. INPUT is transcribed, the plan the model writes from the drawing, or teacher-forced, the
-# plan as drawn.
+# READING is which of the model's states the probe reads: encoder, nodes, nodes+relationships,
+# encoder+nodes or encoder+nodes+relationships, the nodes and the relationships being the states of
+# the decoder that writes each. INPUT is transcribed, the plan the model writes from the drawing,
+# or teacher-forced, the plan as drawn.
 # PLANS is how many plans of the training split the probe learns from, DEPTH how many times its
 # query attends to the states, SEED which probe a setting trains, so that it can be repeated.
 
 set -euo pipefail
 
-: "${MODEL:?set MODEL to d2g, d2tok-graph or d2tok-twin}"
+: "${MODEL:?set MODEL to d2g, d2g-prediction, d2tok-graph or d2tok-twin}"
 : "${RUN_DIR:?set RUN_DIR to the OUTPUT_DIR of the run to probe}"
 : "${CACHE_DIR:?set CACHE_DIR to a directory that outlives the job, where the corpora are cached}"
 : "${OUTPUT_DIR:?set OUTPUT_DIR to a directory that outlives the job, where the accuracies are written}"
@@ -35,7 +38,7 @@ export CORPUS="${CORPUS:-synthetic-floorplans-furnished}"
 export SIZE="${SIZE:-s-deep}"
 export ORDER="${ORDER:-walls-first}"
 export RELATIONSHIP_ORDER="${RELATIONSHIP_ORDER:-by-kind}"
-export READING="${READING:-decoder}"
+export READING="${READING:-nodes}"
 export INPUT="${INPUT:-transcribed}"
 export PLANS="${PLANS:-1000}"
 export DEPTH="${DEPTH:-1}"
