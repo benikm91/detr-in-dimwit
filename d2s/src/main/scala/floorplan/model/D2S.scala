@@ -54,12 +54,7 @@ class D2S[V: IsFloating](params: D2S.Params[V]):
       nodeQueryIds: Tensor1[PoolQuery, Int32]
   ): (Tensor2[Node, Embedding, V], NodeQueryLogits[V]) =
 
-    val (carriedNodes, answeredNodes) =
-      val takenNodes = nodePosition(embedNodes(taken))
-      val queryNodes = params.nodes.queries.slice(Axis[PoolQuery].at(nodeQueryIds)) // take queries and broadcast along context
-        .vmap(Axis[PoolQuery]): query =>
-          nodePosition(query.broadcastTo(takenNodes.shape))
-      nodeDecoder.forTraining(encodedDocument, takenNodes, queryNodes)
+    val (carriedNodes, answeredNodes) = decoded(encodedDocument, taken, nodeQueryIds)
 
     val (nodeClass, startX, startY, endX, endY) =
       answeredNodes.vmap(Axis[PoolQuery]): answered =>
@@ -67,6 +62,20 @@ class D2S[V: IsFloating](params: D2S.Params[V]):
         (scored.nodeClass, scored.startX, scored.startY, scored.endX, scored.endY)
 
     (carriedNodes, NodeQueryLogits(nodeClass, startX, startY, endX, endY))
+
+  /** The taken nodes as the decoder carries them, and each asked query as the decoder carries it at
+    * every slot, before the head reads off what it answers there.
+    */
+  def decoded(
+      encodedDocument: Tensor2[Patch, Embedding, V],
+      taken: FloorplanNodes[Node],
+      nodeQueryIds: Tensor1[PoolQuery, Int32]
+  ): (Tensor2[Node, Embedding, V], Tensor3[PoolQuery, Node, Embedding, V]) =
+    val takenNodes = nodePosition(embedNodes(taken))
+    val queryNodes = params.nodes.queries.slice(Axis[PoolQuery].at(nodeQueryIds)) // take queries and broadcast along context
+      .vmap(Axis[PoolQuery]): query =>
+        nodePosition(query.broadcastTo(takenNodes.shape))
+    nodeDecoder.forTraining(encodedDocument, takenNodes, queryNodes)
 
   // Writing a record down one node at a time, as [[predict]] would have it at every slot, but
   // projecting at each step only what the step adds.

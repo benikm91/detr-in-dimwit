@@ -31,6 +31,11 @@ enum Reading(val name: String):
   case Decoder extends Reading("decoder")
   case Both extends Reading("both")
 
+  /** d2g's prediction rows: at every slot up to the end, a query of the pool as the decoder carries
+    * it, having read the nodes before the slot, before it answers the node there.
+    */
+  case Prediction extends Reading("prediction")
+
 object Reading:
   def named(name: String): Reading = values.find(_.name == name).getOrElse(sys.error(s"no reading named '$name': ${values.map(_.name).mkString(", ")}"))
 
@@ -121,9 +126,9 @@ private def inContext[P: Label, S: Label, E: Label](reading: Reading)(patches: T
   val decoded = steps.relabelAll((Axis[Context], Axis[Feature]))
   val decodedWritten = written.relabelTo(Axis[Context])
   reading match
-    case Reading.Encoder => (encoded, everyPatch)
-    case Reading.Decoder => (decoded, decodedWritten)
-    case Reading.Both    => (concatenate(encoded, decoded, Axis[Context]), concatenate(everyPatch, decodedWritten, Axis[Context]))
+    case Reading.Encoder                      => (encoded, everyPatch)
+    case Reading.Decoder | Reading.Prediction => (decoded, decodedWritten)
+    case Reading.Both                         => (concatenate(encoded, decoded, Axis[Context]), concatenate(everyPatch, decodedWritten, Axis[Context]))
 
 /** d2g: the patches of its document encoder, and the nodes as its node decoder carries them, which
   * its relationship decoder reads.
@@ -155,12 +160,16 @@ class FrozenD2G(setup: D2GSetup) extends Frozen:
   def states(reading: Reading)(params: Params, images: Tensor4[Plan, Width, Height, Channel, Float32], records: Records, at: Tensor1[Plan, Int32]): (Tensor3[Plan, Context, Feature, Float32], Tensor2[Plan, Context, Bool]) =
     val model = D2G(params)
     val anyQuery = Tensor1(Axis[PoolQuery], VType[Int32]).fromArray(Array(0))
+    val slots = Tensor1(nodes.axis).fromRange(0 until nodes.size)
     val asked = rowsOf(records, at)
     zipvmap(Axis[Plan])(images.slice(Axis[Plan].at(at)), asked.nodeClass, asked.startX, asked.startY, asked.endX, asked.endY):
       case (image, nodeClass, startX, startY, endX, endY) =>
         val patches = model.encodeDocument(image)
-        val (carried, _) = model.set.predict(patches, FloorplanNodes(nodeClass, startX, startY, endX, endY), anyQuery)
-        inContext(reading)(patches, carried, !(nodeClass elementEquals_! FloorplanClass.NoNode.id))
+        val (carried, answering) = model.set.decoded(patches, FloorplanNodes(nodeClass, startX, startY, endX, endY), anyQuery)
+        val written = !(nodeClass elementEquals_! FloorplanClass.NoNode.id)
+        reading match
+          case Reading.Prediction => inContext(reading)(patches, answering.squeeze(Axis[PoolQuery]), slots <=! written.asInt(VType[Int32]).sum)
+          case _                  => inContext(reading)(patches, carried, written)
 
 /** d2tok-graph: the patches of its document encoder, and its decoder's state at every word of the
   * nodes, from the start up to the last word of the last node. The words of the relationships come
@@ -192,6 +201,7 @@ class FrozenD2TokGraph(setup: D2TokGraphSetup) extends Frozen:
     ordered.fold(records)(records.permuted(_, nodes, relationships, setup.nodeClassRank, setup.relationshipOrder.kindRank))
 
   def states(reading: Reading)(params: Params, images: Tensor4[Plan, Width, Height, Channel, Float32], records: Records, at: Tensor1[Plan, Int32]): (Tensor3[Plan, Context, Feature, Float32], Tensor2[Plan, Context, Bool]) =
+    require(reading != Reading.Prediction, s"$name has no prediction rows: every word it reads also predicts the next")
     val model = D2Tok(params)
     val positions = Tensor1(tokens.axis).fromRange(0 until tokens.size)
     val asked = rowsOf(records, at)
@@ -233,6 +243,7 @@ class FrozenD2TokTwin(setup: D2TokGraphSetup) extends Frozen:
     ordered.fold(records)(records.permuted(_, nodes, relationships, setup.nodeClassRank, setup.relationshipOrder.kindRank))
 
   def states(reading: Reading)(params: Params, images: Tensor4[Plan, Width, Height, Channel, Float32], records: Records, at: Tensor1[Plan, Int32]): (Tensor3[Plan, Context, Feature, Float32], Tensor2[Plan, Context, Bool]) =
+    require(reading != Reading.Prediction, s"$name has no prediction rows: every word it reads also predicts the next")
     val model = D2TokTwin(params)
     val positions = Tensor1(nodeTokens.axis).fromRange(0 until nodeTokens.size)
     val asked = rowsOf(records, at)

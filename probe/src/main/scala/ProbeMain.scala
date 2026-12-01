@@ -6,7 +6,7 @@ import syntheticFloorplansDataset.FloorplanCorpus
   *
   * @param model d2g, d2tok-graph or d2tok-twin.
   * @param order The node order the run was trained in, and `relationshipOrder` its relationship order.
-  * @param reading encoder, decoder or both.
+  * @param reading encoder, decoder, both or, for d2g, prediction.
   * @param input transcribed, the plan the model writes from the drawing; or teacher-forced, the plan
   *              as it was drawn.
   * @param plans How many plans of the training split the probe learns from.

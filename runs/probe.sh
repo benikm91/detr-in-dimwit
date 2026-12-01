@@ -19,8 +19,9 @@
 #     sbatch runs/probe.sh
 #
 # RUN_DIR is the OUTPUT_DIR the run was trained into; its checkpoints are read from there.
-# READING is encoder, decoder or both: which of the model's states the probe reads. INPUT is
-# transcribed, the plan the model writes from the drawing, or teacher-forced, the plan as drawn.
+# READING is encoder, decoder, both or, for d2g, prediction: which of the model's states the probe
+# reads. INPUT is transcribed, the plan the model writes from the drawing, or teacher-forced, the
+# plan as drawn.
 # PLANS is how many plans of the training split the probe learns from, DEPTH how many times its
 # query attends to the states, SEED which probe a setting trains, so that it can be repeated.
 
