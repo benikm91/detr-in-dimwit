@@ -91,6 +91,8 @@ def probeTranscriber(frozen: Frozen, corpus: FloorplanCorpus, size: String, read
     val commonest = testAnswers.groupBy(identity).values.map(_.size).max.toFloat / testAnswers.size
     println(f"${task.name}%-26s accuracy ${accuracy * 100}%.2f%%, commonest answer ${commonest * 100}%.2f%%, final loss ${trained.loss.item}%.4f")
     Files.writeString(csv, f"${frozen.name},${corpus.name},$size,${frozen.checkpoint},${reading.name},${input.name},${trainDrawn.size},$depth,$seed,${task.name},${accuracy * 100}%.2f,${commonest * 100}%.2f\n", StandardOpenOption.APPEND)
+    // A task's thousands of steps leave as many Python objects behind, freed only once the JVM collects them.
+    System.gc()
   println(s"written to $csv")
 
 case class ProbeState(
