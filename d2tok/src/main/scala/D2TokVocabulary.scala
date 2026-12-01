@@ -12,6 +12,7 @@ trait Word derives Label // An entry of the vocabulary a record is written in
 trait Part derives Label // A word of one node or relationship: its type, then what places or links it
 trait Embedding derives Label // The (learned) latent vector spaces inside the model
 trait Relationship derives Label // A record's relationships, which a sequence of words is predicted without
+trait NodeToken derives Label // A position in the words a record's nodes are written in, as its relationships read them
 
 /** Coordinates are discrete here: a coordinate is the pixel it falls on. */
 object Pixels:

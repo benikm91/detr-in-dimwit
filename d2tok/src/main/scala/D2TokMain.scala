@@ -23,6 +23,10 @@ import syntheticFloorplansDataset.FloorplanCorpus
   * `sbt "d2tok/runMain d2tokGraphTrain rectilinear s-deep class by-kind 0"`.
   * [[d2tokGraphTrainInSlices]] trains on floor plans for a batch too big for the GPUs, a slice of it
   * at a time.
+  *
+  * The `d2tokTwin` entry points train and score a [[d2tok.model.D2TokTwin]] on floor plans: the
+  * words of d2tok-graph, the relationships written by a decoder of their own, in `slices` a step:
+  * `sbt "d2tok/runMain d2tokTwinTrain synthetic-floorplans-furnished s-deep walls-first by-kind 0 8"`.
   */
 
 @main
@@ -95,3 +99,22 @@ private def scoreGraph(corpus: String, size: String, split: Split): Unit = floor
 private def floorplanGraphSetup(plans: FloorplanCorpus, size: String) = d2tok.floorplangraph.config.D2TokGraphSetup(plans, D2TokModelConfiguration.named(size))
 
 private def sketchGraphSetup(corpus: String, size: String) = d2tok.sketchgraph.config.D2TokGraphSetup(Corpus.named(corpus), D2TokModelConfiguration.named(size))
+
+@main
+def d2tokTwinTrain(corpus: String, size: String, nodeOrder: String, relationshipOrder: String, seed: Int, slices: Int): Unit =
+  d2tok.floorplantwin.train.trainTwinTranscriber(
+    twinSetup(corpus, size).copy(
+      nodeOrder = d2tok.floorplan.SequenceOrder.named(nodeOrder),
+      relationshipOrder = d2tok.floorplangraph.RelationshipOrder.named(relationshipOrder),
+      seed = seed
+    ),
+    slices
+  )
+
+@main
+def d2tokTwinEval(corpus: String, size: String): Unit = d2tok.floorplantwin.eval.scoreTwinTranscriber(twinSetup(corpus, size), size, Split.Validation)
+
+@main
+def d2tokTwinTest(corpus: String, size: String): Unit = d2tok.floorplantwin.eval.scoreTwinTranscriber(twinSetup(corpus, size), size, Split.Test)
+
+private def twinSetup(corpus: String, size: String) = d2tok.floorplantwin.Twin.setup(FloorplanCorpus.named(corpus), D2TokModelConfiguration.named(size))

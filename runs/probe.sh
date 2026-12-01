@@ -9,7 +9,7 @@
 #SBATCH --output=/cluster/home/%u/.logs/slurm/%j/%x_%j.out
 #SBATCH --error=/cluster/home/%u/.logs/slurm/%j/%x_%j.err
 #
-# Probes the newest checkpoint of a trained d2g or d2tok-graph run for every task of
+# Probes the newest checkpoint of a trained d2g, d2tok-graph or d2tok-twin run for every task of
 # `probe.Task`, and appends each task's test accuracy to `probe-<model>-<corpus>-<size>.csv`.
 #
 #   MODEL=d2tok-graph CORPUS=synthetic-floorplans-furnished SIZE=s-deep ORDER=walls-first RELATIONSHIP_ORDER=by-kind \
@@ -26,7 +26,7 @@
 
 set -euo pipefail
 
-: "${MODEL:?set MODEL to d2g or d2tok-graph}"
+: "${MODEL:?set MODEL to d2g, d2tok-graph or d2tok-twin}"
 : "${RUN_DIR:?set RUN_DIR to the OUTPUT_DIR of the run to probe}"
 : "${CACHE_DIR:?set CACHE_DIR to a directory that outlives the job, where the corpora are cached}"
 : "${OUTPUT_DIR:?set OUTPUT_DIR to a directory that outlives the job, where the accuracies are written}"
