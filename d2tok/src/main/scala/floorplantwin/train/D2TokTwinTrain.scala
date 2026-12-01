@@ -20,6 +20,7 @@ import deepwit.training.Monitor
 import deepwit.training.tapEvery
 import dimwit.*
 import dimwit.TreeOf.ops.++
+import dimwit.TreeOf.ops.**!
 import dimwit.jax.Jax
 import dimwit.optimizer.Adam
 import dimwit.optimizer.AdamState
@@ -52,6 +53,7 @@ def trainTwinTranscriber(setup: D2TokGraphSetup, slices: Int): Unit =
 
   dimwit.initialize()
   trait Batch derives Label
+  trait Slice derives Label // One of the parts a step's batch goes through the model in, one after another
   trait X derives MeshLabel
   val mesh = Mesh1(MeshAxis[X] -> Jax.devices.size)
   val batchSize = setup.batchSize
@@ -119,45 +121,52 @@ def trainTwinTranscriber(setup: D2TokGraphSetup, slices: Int): Unit =
           missed(relationshipScores, relationshipWords, relationshipCount) / relationshipCount.asFloat(VType[Float32])
     .mean
 
-  type Summed = (Tensor0[Float32], Grad[D2TokTwin.Params[Float32]])
+  /** A step's drawings and the fields of their records, stacked along `Slice`, every device holding
+    * its share of each slice.
+    */
+  type Sliced = (
+      Tensor4[Slice, Batch |@| X, Height, Width, UInt8],
+      Tensor3[Slice, Batch |@| X, Node, Int32],
+      Tensor3[Slice, Batch |@| X, Node, Float32],
+      Tensor3[Slice, Batch |@| X, Node, Float32],
+      Tensor3[Slice, Batch |@| X, Node, Float32],
+      Tensor3[Slice, Batch |@| X, Node, Float32],
+      Tensor3[Slice, Batch |@| X, Relationship, Int32],
+      Tensor3[Slice, Batch |@| X, Relationship, Int32],
+      Tensor3[Slice, Batch |@| X, Relationship, Int32]
+  )
 
-  /** A slice's share of the step's cost, and its gradients: summed over the slices, they are the batch's. */
-  def sliceGradients[S: Label](
-      pixels: Tensor3[S, Height, Width, UInt8],
-      records: FloorplanRecordBatch[S, Node, Relationship],
-      linearization: Key,
-      state: D2TokTwinTrainState
-  ): Summed =
-    val images = drawingsOf(pixels, Axis[Channel])
-    val laidOut = records.permuted(linearization, nodes, relationships, setup.nodeClassRank, setup.relationshipOrder.kindRank)
-    Autodiff.valueAndGrad((params: D2TokTwin.Params[Float32]) => cost(images, laidOut)(params) / slices)(state.params)
-  val jitSliceGradients = jit(sliceGradients[Batch |@| X])
-  val jitAdded = jit((a: Summed, b: Summed) => (a._1 + b._1, Grad(a._2.value ++ b._2.value)))
+  /** The step taken on the gradients of the whole batch, its slices sent through the model one
+    * after another on the devices.
+    */
+  def step(sliced: Sliced, state: D2TokTwinTrainState): D2TokTwinTrainState =
+    val (nextLinearization, forThisStep) = state.linearization.splitToTuple(2)
+    val ((_, gradients), costs) = scan(Axis[Slice])((forThisStep, state.params **! Tensor0(0f)), sliced):
+      case ((linearization, summed), (pixels, nodeClass, startX, startY, endX, endY, relationship, subject, obj)) =>
+        val (nextSlice, thisSlice) = linearization.splitToTuple(2)
+        val laidOut = FloorplanRecordBatch(nodeClass, startX, startY, endX, endY, relationship, subject, obj)
+          .permuted(thisSlice, nodes, relationships, setup.nodeClassRank, setup.relationshipOrder.kindRank)
+        val (sliceCost, sliceGradients) = Autodiff.valueAndGrad(cost(drawingsOf(pixels, Axis[Channel]), laidOut))(state.params)
+        ((nextSlice, summed ++ sliceGradients.value), sliceCost)
+    val (params, optimizerState) = optimizer.update(Grad(gradients **! Tensor0(1f / slices)).clipGlobalNorm(setup.maxGradientNorm), state.params, state.optimizerState)
+    D2TokTwinTrainState(params, optimizerState, nextLinearization, state.loss * 0.99f + costs.mean * 0.01f)
+  val jitStep = jitDonatingUnsafe(step)
 
-  def gradientStep(summed: Summed, state: D2TokTwinTrainState) =
-    val (cost, gradients) = summed
-    val (params, optimizerState) = optimizer.update(gradients.clipGlobalNorm(setup.maxGradientNorm), state.params, state.optimizerState)
-    D2TokTwinTrainState(params, optimizerState, state.linearization, state.loss * 0.99f + cost * 0.01f)
-  val jitGradientStep = jitDonatingUnsafe(gradientStep)
-
-  /** The slice sent from the host with every device holding its share of the plans. */
-  def shard(
-      batch: dataset.Batch[Batch, Width, Height, FloorplanRecordBatch[Batch, Node, Relationship]]
-  ): (Tensor3[Batch |@| X, Height, Width, UInt8], FloorplanRecordBatch[Batch |@| X, Node, Relationship]) =
+  /** A step's slices, stacked along `Slice` and sent from the host, every device holding its share of each. */
+  def shard(batch: Seq[dataset.Batch[Batch, Width, Height, FloorplanRecordBatch[Batch, Node, Relationship]]]): Sliced =
     val over = Axis[Batch] -> MeshAxis[X]
-    val records = batch.target
+    def stacked[T <: Tuple: Labels, V](field: dataset.Batch[Batch, Width, Height, FloorplanRecordBatch[Batch, Node, Relationship]] => Tensor[T, V]) =
+      stack(batch.map(field), Axis[Slice])
     (
-      batch.pixels.shard(mesh, over),
-      FloorplanRecordBatch(
-        nodeClass = records.nodeClass.shard(mesh, over),
-        startX = records.startX.shard(mesh, over),
-        startY = records.startY.shard(mesh, over),
-        endX = records.endX.shard(mesh, over),
-        endY = records.endY.shard(mesh, over),
-        relationship = records.relationship.shard(mesh, over),
-        subject = records.subject.shard(mesh, over),
-        obj = records.obj.shard(mesh, over)
-      )
+      stacked(_.pixels).shard(mesh, over),
+      stacked(_.target.nodeClass).shard(mesh, over),
+      stacked(_.target.startX).shard(mesh, over),
+      stacked(_.target.startY).shard(mesh, over),
+      stacked(_.target.endX).shard(mesh, over),
+      stacked(_.target.endY).shard(mesh, over),
+      stacked(_.target.relationship).shard(mesh, over),
+      stacked(_.target.subject).shard(mesh, over),
+      stacked(_.target.obj).shard(mesh, over)
     )
 
   /** The run's own folder, continued where it already holds checkpoints. */
@@ -179,15 +188,7 @@ def trainTwinTranscriber(setup: D2TokGraphSetup, slices: Int): Unit =
   val started = System.nanoTime
   data.batches(Axis[Batch] -> sliceSize, afterSteps = taken * slices)
     .grouped(slices)
-    .scanLeft(initialState):
-      case (state, batch) =>
-        val (nextLinearization, forThisStep) = state.linearization.splitToTuple(2)
-        val summed = batch.iterator.zip(forThisStep.split(slices))
-          .map: (slice, linearization) =>
-            val (images, records) = shard(slice)
-            jitSliceGradients(images, records, linearization, state)
-          .reduce(jitAdded)
-        jitGradientStep(summed, state.copy(linearization = nextLinearization))
+    .scanLeft(initialState)((state, batch) => jitStep(shard(batch), state))
     .tapEvery(100):
       case (state, step) => println(monitor.report(taken + step, state))
     .tapEvery(checkpointEvery):
