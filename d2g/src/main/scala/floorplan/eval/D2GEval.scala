@@ -6,7 +6,7 @@ import d2g.floorplan.model.*
 import d2g.floorplan.train.*
 import d2g.floorplan.config.*
 import d2s.eval.chosen
-import d2s.floorplan.eval.answeredAt
+import d2s.floorplan.eval.answered
 import dataset.DrawingDataset.Split
 import dataset.Metrics
 import dataset.greyLevels
@@ -119,8 +119,9 @@ private trait Drawing derives Label
   * A batch of plans is transcribed in lockstep and as a single traced computation, so a batch costs
   * one compiled call. `drawings` is how wide that batch is; a call handing over fewer is filled up
   * with a plan it already holds and read back short again, so that every batch is the same shape.
-  * A plan's nodes stop at [[FloorplanClass.NoNode]], and its relationships at
-  * [[FloorplanRelationship.NoRelationship]]; the slots after hold nothing.
+  * A plan's nodes stop at [[FloorplanClass.NoNode]] or at a node whose number is not its slot, and
+  * its relationships at [[FloorplanRelationship.NoRelationship]] or at one naming a number no node
+  * was written with; the slots after hold nothing.
   */
 class Transcriber(nodes: AxisExtent[Node], edges: AxisExtent[Edge], drawings: Int = 1):
 
@@ -135,7 +136,7 @@ class Transcriber(nodes: AxisExtent[Node], edges: AxisExtent[Edge], drawings: In
       val documentCache = model.set.read(encoded)
       val (_, (writtenNodes, carried)) = scan(Axis[Node])((model.set.nothingTaken(nodes), Tensor0(true)), nodeSlots):
         case ((taken, writing), slot) =>
-          val (node, stillWriting) = answeredAt(model.set, documentCache, taken, slot, writing)
+          val (node, stillWriting) = answeredNodeAt(model, documentCache, taken, slot, writing)
           def one[W](value: Tensor0[W]) = value.prependAxis(Axis[Node])
           val (cls, sx, sy, ex, ey) = node
           val (carried, nowTaken) = model.set.take(documentCache, taken, slot, FloorplanNodes(one(cls), one(sx), one(sy), one(ex), one(ey)))
@@ -148,20 +149,40 @@ class Transcriber(nodes: AxisExtent[Node], edges: AxisExtent[Edge], drawings: In
           val (edge, stillWriting) = answeredEdgeAt(model, written, sources, taken, slot, writing)
           def one[W](value: Tensor0[W]) = value.prependAxis(Axis[Edge])
           val (related, sub, ob) = edge
-          ((model.takeEdge(written, sources, taken, slot, FloorplanEdges(one(related), one(sub), one(ob))), stillWriting), edge)
+          ((model.takeEdge(sources, taken, slot, FloorplanEdges(one(related), one(sub), one(ob))), stillWriting), edge)
       (nodeClass, startX, startY, endX, endY, relationship, subject, obj)
     FloorplanRecordBatch(nodeClass, startX, startY, endX, endY, relationship, subject, obj)
+
+  /** The likeliest of what the pool answers at node `slot` — the node a plan that is still
+    * `writing` takes there, nothing for one that is not — and whether it is still writing after it.
+    */
+  private def answeredNodeAt(model: D2G[Float32], documentCache: List[KVCache[Patch, Float32]], taken: List[KVCache[Node, Float32]], slot: Tensor0[Int32], writing: Tensor0[Bool]) =
+    val (candidates, numbers) = model.answerNodeAt(documentCache, taken, slot)
+    val (said, score) = answered(model.nodeHead, candidates)
+    val likeliest = Axis[Node].at(score.argmax(Axis[Node]))
+    val numberedInTurn = numbers.argmax(Axis[NodeNumber]).slice(likeliest).elementEquals(slot)
+    val stillWriting = writing and !said.nodeClass.slice(likeliest).elementEquals(FloorplanClass.NoNode.id) and numberedInTurn
+    val node = (
+      where(stillWriting, said.nodeClass.slice(likeliest), FloorplanClass.NoNode.id),
+      where(stillWriting, said.startX.slice(likeliest), 0),
+      where(stillWriting, said.startY.slice(likeliest), 0),
+      where(stillWriting, said.endX.slice(likeliest), 0),
+      where(stillWriting, said.endY.slice(likeliest), 0)
+    )
+    (node, stillWriting)
 
   /** The likeliest of what the pool answers at relationship `slot` — the relationship a plan that
     * is still `writing` takes there, nothing for one that is not — and whether it is still writing
     * after it.
     */
   private def answeredEdgeAt(model: D2G[Float32], nodes: NodeSource[Embedding, Float32], sources: List[EdgeSources[Float32]], taken: List[KVCache[Edge, Float32]], slot: Tensor0[Int32], writing: Tensor0[Bool]) =
-    val candidates = model.answerEdgeAt(nodes, sources, taken, slot)
+    val candidates = model.answerEdgeAt(sources, taken, slot)
     val said = model.edgeHead.decide(candidates)
     val score = chosen(candidates.relationship) + chosen(candidates.subject) + chosen(candidates.obj)
     val likeliest = Axis[Edge].at(score.argmax(Axis[Edge]))
-    val stillWriting = writing and !said.relationship.slice(likeliest).elementEquals(FloorplanRelationship.NoRelationship.id)
+    val written = nodes.presentMask.asInt(VType[Int32]).sum
+    val namesWrittenNodes = (said.subject.slice(likeliest) < written) and (said.obj.slice(likeliest) < written)
+    val stillWriting = writing and !said.relationship.slice(likeliest).elementEquals(FloorplanRelationship.NoRelationship.id) and namesWrittenNodes
     val edge = (
       where(stillWriting, said.relationship.slice(likeliest), FloorplanRelationship.NoRelationship.id),
       where(stillWriting, said.subject.slice(likeliest), 0),

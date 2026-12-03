@@ -1,6 +1,6 @@
-package d2g.sketch.config
+package d2gpointer.sketch.config
 
-import d2g.sketch.RelationshipOrder
+import d2gpointer.sketch.RelationshipOrder
 import d2s.config.D2SModelConfiguration
 import d2s.sketch.NodeOrder
 import dataset.Corpus
@@ -48,7 +48,7 @@ object D2GSetup:
 
   def apply(corpus: Corpus, size: D2SModelConfiguration): D2GSetup = D2GSetup(
     corpus = corpus,
-    checkpointRoot = s"${Runs.checkpointDir}/d2g/${corpus.name}-${size.name}",
+    checkpointRoot = s"${Runs.checkpointDir}/d2g-pointer/${corpus.name}-${size.name}",
     nodesFrom = s"${sys.env.getOrElse("NODES_DIR", Runs.checkpointDir)}/d2s/${corpus.name}-${size.name}",
     numLayers = size.numLayers,
     numHeads = size.numHeads,

@@ -1,6 +1,6 @@
-package d2g.model
+package d2gpointer.model
 
-import d2g.*
+import d2gpointer.*
 import deepwit.base.LinearLayer
 import dimwit.*
 import dimwit.Label as Λ

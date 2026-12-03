@@ -1,6 +1,6 @@
 package d2gtok.config
 
-import d2g.floorplan.RelationshipOrder
+import d2gpointer.floorplan.RelationshipOrder
 import d2tok.config.D2TokModelConfiguration
 import d2tok.floorplan.config.D2TokSetup
 import dataset.Runs

@@ -99,8 +99,14 @@ class D2S[V: IsFloating](params: D2S.Params[V]):
     * in the order of the queries.
     */
   def answerAt(documentCache: List[KVCache[Patch, V]], taken: List[KVCache[Node, V]], slot: Tensor0[Int32]): NodeLogits[V] =
+    nodeHead(answeringAt(documentCache, taken, slot).relabel(Axis[PoolQuery] -> Axis[Node]))
+
+  /** Every query of the pool at `slot` as the decoder carries it, before the head reads off what it
+    * answers there.
+    */
+  def answeringAt(documentCache: List[KVCache[Patch, V]], taken: List[KVCache[Node, V]], slot: Tensor0[Int32]): Tensor2[PoolQuery, Embedding, V] =
     val asked = params.nodes.queries.vmap(Axis[PoolQuery])(nodePosition.injectAt(slot))
-    nodeHead(nodeDecoder.answer(documentCache, taken, slot, asked).relabel(Axis[PoolQuery] -> Axis[Node]))
+    nodeDecoder.answer(documentCache, taken, slot, asked)
 
 object D2S:
 

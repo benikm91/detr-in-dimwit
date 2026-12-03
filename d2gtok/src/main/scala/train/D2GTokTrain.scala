@@ -3,8 +3,8 @@ package d2gtok.train
 import d2gtok.*
 import d2gtok.config.*
 import d2gtok.model.*
-import d2g.floorplan.model.D2G
-import d2g.floorplan.train.RemainingEdgeLoss
+import d2gpointer.floorplan.model.D2G
+import d2gpointer.floorplan.train.RemainingEdgeLoss
 import d2tok.floorplan.train.D2TokTrainState
 import dataset.DrawingDataset.Split
 import dataset.drawingsOf
@@ -53,7 +53,7 @@ case class D2GTokTrainState(
   * [[d2tok.model.D2Tok]] that does not move: how well what d2tok carries serves a task it was not
   * trained for.
   *
-  * Otherwise a step is the one of [[d2g.floorplan.train.trainTranscriber]]: a fresh linearization of
+  * Otherwise a step is the one of [[d2gpointer.floorplan.train.trainTranscriber]]: a fresh linearization of
   * every record — the nodes in the order the d2tok run wrote them — Float16 against Float32 master
   * weights, and the batch split over the devices.
   */

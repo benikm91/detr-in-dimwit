@@ -1,7 +1,7 @@
-package d2g.sketch.model
+package d2gpointer.sketch.model
 
-import d2g.*
-import d2g.model.*
+import d2gpointer.*
+import d2gpointer.model.*
 import d2s.model.*
 import d2s.sketch.model.D2S
 import d2s.sketch.model.D2S.NodeQueryLogits
@@ -21,7 +21,7 @@ import dimwit.*
 import scala.language.implicitConversions
 
 /** Document-to-graph model: a [[D2S]] for the nodes of a drawing, and the relationships between
-  * them on top, as [[d2g.floorplan.model.D2G]] writes those of a floor plan.
+  * them on top, as [[d2gpointer.floorplan.model.D2G]] writes those of a floor plan.
   */
 class D2G[V: IsFloating](params: D2G.Params[V]):
 

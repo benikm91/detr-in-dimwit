@@ -1,7 +1,7 @@
-package d2g.sketch.model
+package d2gpointer.sketch.model
 
-import d2g.*
-import d2g.model.*
+import d2gpointer.*
+import d2gpointer.model.*
 import dataset.EdgeClass
 import dataset.EdgeClasses
 import dataset.RecordEdges

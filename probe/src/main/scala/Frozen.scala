@@ -1,8 +1,8 @@
 package probe
 
-import d2g.floorplan.config.D2GSetup
-import d2g.floorplan.model.D2G
-import d2g.floorplan.train.SavedParams
+import d2gpointer.floorplan.config.D2GSetup
+import d2gpointer.floorplan.model.D2G
+import d2gpointer.floorplan.train.SavedParams
 import d2s.model.PoolQuery
 import d2tok.floorplan.train.D2TokTrainState
 import d2tok.floorplangraph.config.D2TokGraphSetup
@@ -89,7 +89,7 @@ object Frozen:
     case "d2g" | "d2g-prediction" =>
       val setup = D2GSetup(corpus, d2s.config.D2SModelConfiguration.named(size)).copy(
         nodeOrder = d2s.floorplan.NodeOrder.named(order),
-        relationshipOrder = d2g.floorplan.RelationshipOrder.named(relationshipOrder)
+        relationshipOrder = d2gpointer.floorplan.RelationshipOrder.named(relationshipOrder)
       )
       FrozenD2G(setup, predicting = model == "d2g-prediction")
     case "d2tok-graph" =>
@@ -151,13 +151,13 @@ class FrozenD2G(setup: D2GSetup, predicting: Boolean) extends Frozen:
 
   type Params = D2G.Params[Float32]
   given paramsTree: TensorTree[Params] = D2G.Params.tensorTree
-  type Records = FloorplanRecordBatch[Plan, d2s.Node, d2g.Edge]
+  type Records = FloorplanRecordBatch[Plan, d2s.Node, d2gpointer.Edge]
   given recordsTree: TensorTree[Records] = TensorTree.derived
 
   private val checkpoints = newestOf(setup.checkpointRoot)
   val params = checkpoints.loadLatest[SavedParams].getOrElse(sys.error(s"no checkpoint in ${checkpoints.rootPath}")).params
-  private val (nodes, edges) = (Axis[d2s.Node] -> setup.nodeSlots, Axis[d2g.Edge] -> setup.edgeSlots)
-  private val transcriber = d2g.floorplan.eval.Transcriber(nodes, edges, TranscribedTogether)
+  private val (nodes, edges) = (Axis[d2s.Node] -> setup.nodeSlots, Axis[d2gpointer.Edge] -> setup.edgeSlots)
+  private val transcriber = d2gpointer.floorplan.eval.Transcriber(nodes, edges, TranscribedTogether)
 
   val name = if predicting then "d2g-prediction" else "d2g"
   val checkpoint = checkpoints.iterations.last

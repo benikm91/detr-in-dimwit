@@ -1,14 +1,14 @@
 package d2gtok.model
 
 import d2gtok.*
-import d2g.floorplan.model.D2G
-import d2g.floorplan.model.D2G.EdgeQueryLogits
-import d2g.floorplan.model.EdgeEmbedder
-import d2g.floorplan.model.EdgeHead
-import d2g.floorplan.model.EdgeHead.EdgeLogits
-import d2g.model.EdgeDecoder
-import d2g.model.EdgeSources
-import d2g.model.NodeSource
+import d2gpointer.floorplan.model.D2G
+import d2gpointer.floorplan.model.D2G.EdgeQueryLogits
+import d2gpointer.floorplan.model.EdgeEmbedder
+import d2gpointer.floorplan.model.EdgeHead
+import d2gpointer.floorplan.model.EdgeHead.EdgeLogits
+import d2gpointer.model.EdgeDecoder
+import d2gpointer.model.EdgeSources
+import d2gpointer.model.NodeSource
 import d2s.model.PoolQuery
 import d2tok.model.D2Tok
 import deepwit.attention.KVCache

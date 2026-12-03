@@ -3,7 +3,7 @@ package d2gtok.train
 import d2gtok.*
 import d2gtok.config.*
 import d2gtok.model.*
-import d2g.floorplan.train.RemainingEdgeLoss
+import d2gpointer.floorplan.train.RemainingEdgeLoss
 import dataset.DrawingDataset.Split
 import dataset.drawingsOf
 import dataset.History

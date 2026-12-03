@@ -1,8 +1,8 @@
-package d2g.sketch.train
+package d2gpointer.sketch.train
 
-import d2g.*
-import d2g.sketch.config.*
-import d2g.sketch.model.*
+import d2gpointer.*
+import d2gpointer.sketch.config.*
+import d2gpointer.sketch.model.*
 import d2s.sketch.train.D2STrainState
 import dataset.DrawingDataset
 import dataset.DrawingDataset.Split
@@ -47,7 +47,7 @@ case class D2GTrainState(
 /** Trains a graph transcription model on a corpus of drawings: the relationships, on top of the
   * nodes of a trained [[d2s.sketch.model.D2S]] that does not move.
   *
-  * Otherwise a step is the one of [[d2g.floorplan.train.trainTranscriber]]: a fresh linearization
+  * Otherwise a step is the one of [[d2gpointer.floorplan.train.trainTranscriber]]: a fresh linearization
   * of every record, Float16 against Float32 master weights, and the batch split over the devices.
   */
 def trainTranscriber(setup: D2GSetup): Unit =
@@ -155,7 +155,7 @@ def trainTranscriber(setup: D2GSetup): Unit =
     )
 
   /** The run's own folder, continued where it already holds checkpoints, as in
-    * [[d2g.floorplan.train.trainTranscriber]].
+    * [[d2gpointer.floorplan.train.trainTranscriber]].
     */
   val checkpointer = TensorTreeCheckpointer.latestIn(setup.checkpointRoot) match
     case Some(started) => TensorTreeCheckpointer(started.rootPath, overwrite = true)

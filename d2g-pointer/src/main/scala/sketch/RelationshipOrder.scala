@@ -1,4 +1,4 @@
-package d2g.sketch
+package d2gpointer.sketch
 
 import dataset.EdgeClass
 import dataset.EdgeClasses

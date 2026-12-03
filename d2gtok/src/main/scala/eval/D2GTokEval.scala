@@ -4,8 +4,8 @@ import d2gtok.*
 import d2gtok.config.*
 import d2gtok.model.*
 import d2gtok.train.SavedParams
-import d2g.model.EdgeSources
-import d2g.model.NodeSource
+import d2gpointer.model.EdgeSources
+import d2gpointer.model.NodeSource
 import d2s.eval.chosen
 import dataset.DrawingDataset.Split
 import dataset.Metrics
@@ -71,7 +71,7 @@ private val TranscribedTogether = 32
 private trait Drawing derives Label
 
 /** Transcribes floor plans: the nodes in d2tok's words, as [[d2tok.floorplan.eval.Transcriber]]
-  * writes them, then the relationships between them as [[d2g.floorplan.eval.Transcriber]] writes
+  * writes them, then the relationships between them as [[d2gpointer.floorplan.eval.Transcriber]] writes
   * its own, reading the nodes as d2tok carried the words it wrote.
   *
   * Nothing but the document goes in, and every step reads back only what the model itself has

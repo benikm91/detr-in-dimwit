@@ -20,7 +20,7 @@ class CachedEdgeDecodingSuite extends munit.FunSuite:
 
   override def beforeAll(): Unit = dimwit.initialize()
 
-  test("decoding one relationship at a time with caches answers as the whole record read at once"):
+  test("decoding one node and one relationship at a time with caches answers as the whole record read at once"):
     val canvas = 64
     val (nodeSlots, edgeSlots) = (5, 4)
     val params = D2G.Params.init(numLayers = 2, numHeads = 2, embedding = 32, nodes = nodeSlots, edges = edgeSlots, queries = 3, canvas = canvas, key = Random.Key(0))
@@ -42,13 +42,17 @@ class CachedEdgeDecodingSuite extends munit.FunSuite:
       obj = ends(1, 1, 2, 0)
     )
     val encoded = model.encodeDocument(drawing)
-    val whole = model.logitsPerQuery(encoded, FloorplanRecord(nodes, edges)).edges
+    val scored = model.logitsPerQuery(encoded, FloorplanRecord(nodes, edges))
+    val whole = scored.edges
 
     def oneNode(slot: Int) = FloorplanNodes(nodes.nodeClass.slice(Axis[Node].at(slot, 1)), nodes.startX.slice(Axis[Node].at(slot, 1)),
       nodes.startY.slice(Axis[Node].at(slot, 1)), nodes.endX.slice(Axis[Node].at(slot, 1)), nodes.endY.slice(Axis[Node].at(slot, 1)))
     val documentCache = model.set.read(encoded)
     val (carried, _) = (0 until nodeSlots).foldLeft((Seq.empty[Tensor1[Embedding, Float32]], model.set.nothingTaken(Axis[Node] -> nodeSlots))):
       case ((carried, taken), slot) =>
+        val (_, numbers) = model.answerNodeAt(documentCache, taken, slot)
+        val difference = (numbers.relabel(Axis[Node] -> Axis[PoolQuery]) - scored.numbers.slice(Axis[Node].at(slot))).abs.max.item
+        assert(difference < 1e-4f, s"node slot $slot: the cached numbers are off by $difference")
         val (carriedNode, nowTaken) = model.set.take(documentCache, taken, slot, oneNode(slot))
         (carried :+ carriedNode, nowTaken)
     val written = NodeSource(stack(carried, Axis[Node]), !(nodes.nodeClass elementEquals_! FloorplanClass.NoNode.id))
@@ -56,27 +60,37 @@ class CachedEdgeDecodingSuite extends munit.FunSuite:
 
     def oneEdge(values: Tensor1[Edge, Int32], slot: Int) = values.slice(Axis[Edge].at(slot, 1))
     (0 until edgeSlots).foldLeft(model.noEdgeTaken(Axis[Edge] -> edgeSlots)): (taken, slot) =>
-      val atSlot = model.answerEdgeAt(written, sources, taken, slot)
+      val atSlot = model.answerEdgeAt(sources, taken, slot)
       def assertSame[L: Label](name: String, cached: Tensor2[Edge, L, Float32], read: Tensor3[PoolQuery, Edge, L, Float32]) =
         val difference = (cached.relabel(Axis[Edge] -> Axis[PoolQuery]) - read.slice(Axis[Edge].at(slot))).abs.max.item
         assert(difference < 1e-4f, s"slot $slot, $name: the cached answer is off by $difference")
       assertSame("relationship", atSlot.relationship, whole.relationship)
       assertSame("subject", atSlot.subject, whole.subject)
       assertSame("object", atSlot.obj, whole.obj)
-      model.takeEdge(written, sources, taken, slot, FloorplanEdges(oneEdge(edges.relationship, slot), oneEdge(edges.subject, slot), oneEdge(edges.obj, slot)))
+      model.takeEdge(sources, taken, slot, FloorplanEdges(oneEdge(edges.relationship, slot), oneEdge(edges.subject, slot), oneEdge(edges.obj, slot)))
 
   test("the transcriber writes the nodes d2s would, and the relationships reading the whole record at every slot would"):
     val canvas = 64
     val (nodes, edges) = (Axis[Node] -> 5, Axis[Edge] -> 4)
-    val untrained = D2G.Params.init(numLayers = 2, numHeads = 2, embedding = 32, nodes = nodes.size, edges = edges.size, queries = 3, canvas = canvas, key = Random.Key(2))
-    // An untrained model stops at once; one that never says it is done writes every slot.
+    val embedding = 32
+    val untrained = D2G.Params.init(numLayers = 2, numHeads = 2, embedding = embedding, nodes = nodes.size, edges = edges.size, queries = 3, canvas = canvas, key = Random.Key(2))
+    // An untrained model stops at once; one that never says it is done writes every slot. It also
+    // numbers its nodes at random, which ends the record at the first wrong number: a slot that
+    // stands out of its embedding by far, read back by the numbering, numbers every node in turn.
     val nodeClassHead = untrained.set.nodes.head.nodeClass
     val relationshipHead = untrained.edges.head.relationship
+    def oneHot(rows: Int, scale: Float) = Array.tabulate(rows, embedding)((row, at) => if row == at then scale else 0f)
+    val standingOut = Tensor2(Axis[Node], Axis[Embedding]).fromArray(oneHot(nodes.size, 50f))
+    val readBack = Tensor2(Axis[Embedding], Axis[NodeNumber]).fromArray(oneHot(nodes.size, 1f).transpose)
     val params = untrained.copy(
-      set = untrained.set.copy(nodes = untrained.set.nodes.copy(head = untrained.set.nodes.head.copy(nodeClass =
-        nodeClassHead.copy(bias = nodeClassHead.bias.set(Axis[FloorplanClasses].at(FloorplanClass.NoNode.id))(-100f))))),
-      edges = untrained.edges.copy(head = untrained.edges.head.copy(relationship =
-        relationshipHead.copy(bias = relationshipHead.bias.set(Axis[FloorplanRelationships].at(FloorplanRelationship.NoRelationship.id))(-100f))))
+      set = untrained.set.copy(nodes = untrained.set.nodes.copy(
+        positions = untrained.set.nodes.positions.copy(positionalEmbeddings = standingOut),
+        head = untrained.set.nodes.head.copy(nodeClass =
+          nodeClassHead.copy(bias = nodeClassHead.bias.set(Axis[FloorplanClasses].at(FloorplanClass.NoNode.id))(-100f))))),
+      edges = untrained.edges.copy(
+        numbering = untrained.edges.numbering.copy(weight = readBack, bias = Tensor.like(untrained.edges.numbering.bias).fill(0f)),
+        head = untrained.edges.head.copy(relationship =
+          relationshipHead.copy(bias = relationshipHead.bias.set(Axis[FloorplanRelationships].at(FloorplanRelationship.NoRelationship.id))(-100f))))
     )
     val model = D2G(params)
     val pixels = Shape3(Axis[Width] -> canvas, Axis[Height] -> canvas, Axis[Channel] -> 1)
@@ -105,6 +119,7 @@ class CachedEdgeDecodingSuite extends munit.FunSuite:
     documents.lazyZip(transcribed).lazyZip(setTranscribed).zipWithIndex.foreach:
       case ((document, written, writtenBySet), at) =>
         assertEquals(written.nodes, writtenBySet.nodes, s"plan $at")
+        assertEquals(written.nodes.size, nodes.size, s"plan $at: not a node in every slot")
         assertEquals(written.edges.size, edges.size, s"plan $at: not a relationship in every slot")
         val writtenNodes = FloorplanGraph(written.nodes, Seq.empty).record(nodes, edges).nodes
         assertEquals(written.edges, FloorplanGraph.of(FloorplanRecord(writtenNodes, readAgainAtEverySlot(document, writtenNodes))).edges, s"plan $at")

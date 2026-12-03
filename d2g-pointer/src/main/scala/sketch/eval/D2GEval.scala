@@ -1,10 +1,10 @@
-package d2g.sketch.eval
+package d2gpointer.sketch.eval
 
-import d2g.*
-import d2g.model.*
-import d2g.sketch.config.*
-import d2g.sketch.model.*
-import d2g.sketch.train.SavedParams
+import d2gpointer.*
+import d2gpointer.model.*
+import d2gpointer.sketch.config.*
+import d2gpointer.sketch.model.*
+import d2gpointer.sketch.train.SavedParams
 import d2s.eval.chosen
 import d2s.sketch.eval.answeredAt
 import dataset.DrawingDataset
@@ -48,7 +48,7 @@ def scoreTranscriber(setup: D2GSetup, size: String, split: Split): Unit =
       .flatMap(batch => batch.map(sample => RecordGraph.of(sample.target)).zip(transcriber(params, batch.map(_.image))))
       .toSeq
 
-  val csv = Metrics.Csv("d2g", setup.corpus.name, size, split, Runs.parameters(checkpoints.loadLatest[SavedParams].get.params), Runs.trainingSeconds(checkpoints.rootPath))
+  val csv = Metrics.Csv("d2g-pointer", setup.corpus.name, size, split, Runs.parameters(checkpoints.loadLatest[SavedParams].get.params), Runs.trainingSeconds(checkpoints.rootPath))
   println(s"writing to ${csv.path}")
 
   val scored = split match
@@ -61,7 +61,7 @@ def scoreTranscriber(setup: D2GSetup, size: String, split: Split): Unit =
     csv.append(measured)
     if step == checkpoints.iterations.last then
       measured.foreach(row => RecordScoring.reportAt(row.tolerance, row.scored))
-      println(s"transcripts written to ${Transcripts.write("d2g", setup.corpus, size, split, step, drawings)}")
+      println(s"transcripts written to ${Transcripts.write("d2g-pointer", setup.corpus, size, split, step, drawings)}")
 
 /** How many drawings are transcribed together. A batch is one traced computation, so this is what
   * the split costs in calls rather than in work.
@@ -72,7 +72,7 @@ private val TranscribedTogether = 32
 private trait Drawing derives Label
 
 /** Transcribes drawings: the nodes of each one at a time, as [[d2s.sketch.eval.Transcriber]] writes
-  * them, then the relationships between them as [[d2g.floorplan.eval.Transcriber]] writes those of a
+  * them, then the relationships between them as [[d2gpointer.floorplan.eval.Transcriber]] writes those of a
   * floor plan, reading the nodes as the node decoder carried them.
   *
   * `drawings` is how many drawings are transcribed in one traced computation; a call handing over

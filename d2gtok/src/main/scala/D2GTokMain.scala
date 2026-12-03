@@ -1,4 +1,4 @@
-import d2g.floorplan.RelationshipOrder
+import d2gpointer.floorplan.RelationshipOrder
 import d2gtok.config.D2GTokSetup
 import d2gtok.eval.*
 import d2gtok.train.*

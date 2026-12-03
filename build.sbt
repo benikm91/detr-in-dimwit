@@ -20,7 +20,7 @@ lazy val munit = "org.scalameta" %% "munit" % "1.0.0" % Test
 
 lazy val root = project
   .in(file("."))
-  .aggregate(dataset, syntheticFloorplansDataset, documentEncoder, detr, detrBucket, d2s, d2g, d2seq, d2tok, d2gtok, probe)
+  .aggregate(dataset, syntheticFloorplansDataset, documentEncoder, detr, detrBucket, d2s, d2g, d2gPointer, d2seq, d2tok, d2gtok, probe)
   .settings(
     name := "detr-root",
     publish / skip := true
@@ -93,6 +93,12 @@ lazy val d2g = project
   .settings(name := "d2g")
   .settings(modelSettings)
 
+lazy val d2gPointer = project
+  .in(file("d2g-pointer"))
+  .dependsOn(d2s) // d2g with every relationship naming its nodes by pointing at them.
+  .settings(name := "d2g-pointer")
+  .settings(modelSettings)
+
 lazy val d2seq = project
   .in(file("d2seq"))
   .dependsOn(dataset, documentEncoder) // A sequence model to set beside d2s, sharing none of its code.
@@ -107,12 +113,12 @@ lazy val d2tok = project
 
 lazy val d2gtok = project
   .in(file("d2gtok"))
-  .dependsOn(d2tok, d2g) // d2g's relationships, written on top of the nodes d2tok writes.
+  .dependsOn(d2tok, d2gPointer) // d2g-pointer's relationships, written on top of the nodes d2tok writes.
   .settings(name := "d2gtok")
   .settings(modelSettings)
 
 lazy val probe = project
   .in(file("probe"))
-  .dependsOn(d2tok, d2g) // Questions about whole plans, read off the states of a frozen d2g or d2tok-graph.
+  .dependsOn(d2tok, d2gPointer) // Questions about whole plans, read off the states of a frozen d2g-pointer or d2tok-graph.
   .settings(name := "probe")
   .settings(modelSettings)

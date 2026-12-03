@@ -49,7 +49,7 @@ class RemainingEdgeLoss[V: IsFloating](vtype: VType[V], written: RelationshipOrd
     * and the two nodes it relates. Only relationships are ever candidates, so both ends always count.
     */
   private def dissimilarity(logits: EdgeLogits[V], target: FloorplanEdges[Edge]): Tensor2[Edge, Candidate, V] =
-    def named(scores: Tensor2[Edge, Node, V], end: Tensor1[Edge, Int32]) =
+    def named(scores: Tensor2[Edge, NodeNumber, V], end: Tensor1[Edge, Int32]) =
       costOfValue(scores, end.relabelTo(Axis[Candidate]))
     costOfValue(logits.relationship, target.relationship.relabelTo(Axis[Candidate])) +
       named(logits.subject, target.subject) +

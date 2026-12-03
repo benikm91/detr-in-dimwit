@@ -1,9 +1,9 @@
-package d2g.floorplan.train
+package d2gpointer.floorplan.train
 
-import d2g.*
-import d2g.floorplan.model.*
-import d2g.floorplan.config.*
-import d2s.floorplan.train.RemainingNodeLoss
+import d2gpointer.*
+import d2gpointer.floorplan.model.*
+import d2gpointer.floorplan.config.*
+import d2s.floorplan.train.D2STrainState
 import dataset.DrawingDataset.Split
 import dataset.drawingsOf
 import dataset.History
@@ -18,7 +18,6 @@ import dataset.Runs
 import dimwit.*
 import dimwit.jax.Jax
 import dimwit.sharding.*
-import dimwit.tensortree.TensorTreeIO
 import deepwit.optimizer.ConstantLearningRate
 import deepwit.optimizer.CosineDecay
 import deepwit.optimizer.LearningRateSchedule
@@ -29,41 +28,40 @@ import dimwit.optimizer.Adam
 import dimwit.optimizer.AdamState
 import dimwit.optimizer.AdamW
 import dimwit.tensor.Tensor4
+import dimwit.TreeOf.ops.asFloats
 import syntheticFloorplansDataset.FloorplanEdges
 import syntheticFloorplansDataset.FloorplanNodes
 import syntheticFloorplansDataset.FloorplanRecord
 import syntheticFloorplansDataset.FloorplanRecordBatch
 import syntheticFloorplansDataset.SyntheticFloorplans
 
-import java.nio.file.Path
 import scala.language.implicitConversions
 
-case class D2GWholeTrainState(
+case class D2GTrainState(
     params: D2G.Params[Float32],
-    optimizerState: LearningRateSchedulerState[D2G.Params[Float32], AdamState],
+    optimizerState: LearningRateSchedulerState[D2G.Params.EdgeParams[Float32], AdamState],
     lossScale: LossScale,
     skippedSteps: Tensor0[Int32],
     linearization: Key,
     loss: Tensor0[Float32]
 )
 
-/** The parameters of a checkpoint of either trainer, whatever else its state holds: a checkpoint
-  * is read by position, and both states hold their parameters first.
-  */
-case class SavedParams(params: D2G.Params[Float32])
-
-/** Trains every part of a graph transcription model on the synthetic floor plans — the document
-  * encoder and the nodes as much as the relationships — at the cost of the nodes plus that of the
-  * relationships.
+/** Trains a graph transcription model on the synthetic floor plans: the relationships, on top of
+  * the nodes of a trained [[d2s.floorplan.model.D2S]] that does not move.
   *
-  * Otherwise a step is the one of [[trainTranscriber]], but the model runs in Float32.
+  * Every step draws a fresh linearization of every drawing's record, so the same drawing is seen
+  * with its nodes in a different order each time it comes round — which is the point: an order
+  * the loss does not commit to is an order the model cannot learn to rely on.
   *
-  * @param startingFrom A checkpoint of a model to train further, such as one whose relationships
-  *                     were trained on nodes that did not move; with none, the model starts from
-  *                     nothing.
+  * The model runs in Float16 against Float32 master weights, the loss in Float32. A [[LossScale]]
+  * keeps the small gradients from rounding to zero, and a step whose gradients overflow is skipped.
+  *
+  * The batch is split over the devices: each takes the same step on its share of the drawings, and
+  * the gradients are summed before the parameters move. A run on more GPUs therefore holds less per
+  * device and takes the same steps — how many GPUs a run gets does not change what it learns.
   */
-def trainWhole(setup: D2GSetup, startingFrom: Option[String]): Unit =
-  println(s"training every part, from ${startingFrom.getOrElse("nothing")}, $setup")
+def trainTranscriber(setup: D2GSetup): Unit =
+  println(s"training $setup")
 
   dimwit.initialize()
   trait Batch derives Label
@@ -82,15 +80,33 @@ def trainWhole(setup: D2GSetup, startingFrom: Option[String]): Unit =
   val edges = Axis[Edge] -> setup.edgeSlots
   val data = SyntheticFloorplans.open(Axis[Width], Axis[Height], Axis[Channel], Axis[Node], Axis[Edge])(setup.corpus, Split.Train, setup.canvas)
 
+  val (initKey, dataKey) = Random.Key(setup.seed).splitToTuple(2)
+
   val schedule: LearningRateSchedule =
     LinearWarmup(setup.learningRate, warmupSteps)
       .followBy(ConstantLearningRate(setup.learningRate, numTotalSteps - warmupSteps - cooldownSteps))
       .followBy(CosineDecay(setup.learningRate, setup.finalLearningRate, cooldownSteps))
   val optimizer = LearningRateScheduler(lr => AdamW(Adam(learningRate = lr, beta2 = setup.adamBeta2), setup.weightDecay), schedule)
 
-  val (initKey, dataKey) = Random.Key(setup.seed).splitToTuple(2)
+  val nodesFrom = TensorTreeCheckpointer.latestIn(setup.nodesFrom).getOrElse(sys.error(s"no run of d2s in ${setup.nodesFrom}"))
+  val nodeWriter = nodesFrom.loadLatest[D2STrainState].getOrElse(sys.error(s"no checkpoint of d2s in ${nodesFrom.rootPath}")).params
+  println(s"nodes written by ${nodesFrom.rootPath} at step ${nodesFrom.iterations.max}")
 
-  val nodeLoss = RemainingNodeLoss(VType[Float32], setup.canvas, setup.nodeOrder)
+  val initialParams = D2G.Params.init(
+    numLayers = setup.numLayers,
+    numHeads = setup.numHeads,
+    embedding = setup.embedding,
+    nodes = setup.nodeSlots,
+    edges = setup.edgeSlots,
+    queries = setup.queryPool,
+    canvas = setup.canvas,
+    key = initKey
+  ).copy(set = nodeWriter)
+
+  trait Parameter derives Label
+  val (flattenParams, _) = TensorTree.ravel(initialParams.edges, Axis[Parameter])
+  println(s"parameters trained: ${flattenParams(initialParams.edges).shape(Axis[Parameter])}")
+
   val edgeLoss = RemainingEdgeLoss(VType[Float32], setup.relationshipOrder)
 
   /** The mean loss over the drawings of a batch, whatever axis `S` they lie along. */
@@ -99,30 +115,30 @@ def trainWhole(setup: D2GSetup, startingFrom: Option[String]): Unit =
       records: FloorplanRecordBatch[S, Node, Edge],
       asked: Key
   )(params: D2G.Params[Float32]): Tensor0[Float32] =
-    val model = D2G(params)
-    zipvmap(Axis[S])(images, records.nodeClass, records.startX, records.startY, records.endX, records.endY, records.relationship, records.subject, records.obj):
+    val model = D2G(params.asFloats(VType[Float16]))
+    zipvmap(Axis[S])(images.asFloat(VType[Float16]), records.nodeClass, records.startX, records.startY, records.endX, records.endY, records.relationship, records.subject, records.obj):
       case (image, nodeClass, startX, startY, endX, endY, relationship, subject, obj) =>
         val target = FloorplanRecord(FloorplanNodes(nodeClass, startX, startY, endX, endY), FloorplanEdges(relationship, subject, obj))
-        val scored = model.logits(image, target, asked)
-        nodeLoss(scored.nodes, target.nodes) + edgeLoss(scored.edges, target)
+        val scored = model.logits(image, target, asked).asFloats(VType[Float32])
+        edgeLoss(scored.edges, target)
     .mean
 
   def gradientStep[S: Label](
       pixels: Tensor3[S, Height, Width, UInt8],
       records: FloorplanRecordBatch[S, Node, Edge],
-      state: D2GWholeTrainState
+      state: D2GTrainState
   ) =
     val images = drawingsOf(pixels, Axis[Channel])
     val (nextLinearization, forThisStep, forQueries) = state.linearization.splitToTuple(3)
     val lossScale = state.lossScale
     val (scaledCost, scaledGradients) = Autodiff.valueAndGrad(
-      (params: D2G.Params[Float32]) => lossScale.scaled(cost(images, records.permuted(forThisStep, nodes, edges, setup.nodeOrder.classRank, setup.relationshipOrder.kindRank), forQueries)(params))
-    )(state.params)
+      (edgeParams: D2G.Params.EdgeParams[Float32]) => lossScale.scaled(cost(images, records.permuted(forThisStep, nodes, edges, setup.nodeOrder.classRank, setup.relationshipOrder.kindRank), forQueries)(state.params.copy(edges = edgeParams)))
+    )(state.params.edges)
     val gradients = lossScale.unscaled(scaledGradients)
-    val (params, optimizerState) = optimizer.update(gradients.clipGlobalNorm(setup.maxGradientNorm), state.params, state.optimizerState)
+    val (edgeParams, optimizerState) = optimizer.update(gradients.clipGlobalNorm(setup.maxGradientNorm), state.params.edges, state.optimizerState)
     val finite = allFinite(gradients)
-    D2GWholeTrainState(
-      select(finite, params, state.params),
+    D2GTrainState(
+      state.params.copy(edges = select(finite, edgeParams, state.params.edges)),
       select(finite, optimizerState, state.optimizerState),
       lossScale.next(finite),
       where(finite, state.skippedSteps, state.skippedSteps + 1),
@@ -153,27 +169,25 @@ def trainWhole(setup: D2GSetup, startingFrom: Option[String]): Unit =
       )
     )
 
-  /** The run's own folder, continued where it already holds checkpoints, as in [[trainTranscriber]]:
-    * `startingFrom` only matters to a run that has none yet.
+  /** The run's own folder, continued where it already holds checkpoints: a job that runs out
+    * of time puts itself back in the queue, and what starts again carries on from the newest
+    * one. The schedule rides along in the optimizer's state, so the cooldown still falls where
+    * it was always going to. Writing into a folder that is already there is what `overwrite`
+    * allows; it adds checkpoints and removes none.
     */
   val checkpointer = TensorTreeCheckpointer.latestIn(setup.checkpointRoot) match
     case Some(started) => TensorTreeCheckpointer(started.rootPath, overwrite = true)
     case None          => TensorTreeCheckpointer.newIn(setup.checkpointRoot)
   val taken = checkpointer.iterations.maxOption.getOrElse(0)
-  val initialState =
-    if taken == 0 then
-      val initialParams = startingFrom match
-        case Some(checkpoint) => TensorTreeIO.load[SavedParams](Path.of(checkpoint)).params
-        case None             => D2G.Params.init(setup.numLayers, setup.numHeads, setup.embedding, setup.nodeSlots, setup.edgeSlots, setup.queryPool, setup.canvas, initKey)
-      D2GWholeTrainState(initialParams, optimizer.init(initialParams), LossScale.initial(), 0, dataKey, 0f)
-    else checkpointer.load[D2GWholeTrainState](taken).getOrElse(sys.error(s"checkpoint $taken of ${checkpointer.rootPath} will not load"))
+  val initialState = if taken == 0 then D2GTrainState(initialParams, optimizer.init(initialParams.edges), LossScale.initial(), 0, dataKey, 0f)
+    else checkpointer.load[D2GTrainState](taken).getOrElse(sys.error(s"checkpoint $taken of ${checkpointer.rootPath} will not load"))
   if taken > 0 then println(s"continuing ${checkpointer.rootPath} from step $taken")
   val history = History(checkpointer.rootPath)
   /** Steps skipped all through a run mean the forward pass overflows, which no scale can fix. */
-  val lossScaleMonitor = new Monitor[D2GWholeTrainState]:
-    def report(step: Int, state: D2GWholeTrainState): String =
+  val lossScaleMonitor = new Monitor[D2GTrainState]:
+    def report(step: Int, state: D2GTrainState): String =
       f"Loss scale: 2^${math.log(state.lossScale.scale.item) / math.log(2)}%.0f, ${state.skippedSteps.item} steps skipped"
-  val monitor = Monitor.ConcatMonitor[D2GWholeTrainState](List(
+  val monitor = Monitor.ConcatMonitor[D2GTrainState](List(
     Monitor.StepMonitor(),
     Monitor.LossMonitor(_.loss.item),
     Monitor.LearningRateMonitor(schedule),

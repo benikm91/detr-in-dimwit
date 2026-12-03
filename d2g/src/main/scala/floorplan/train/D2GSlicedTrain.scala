@@ -82,7 +82,7 @@ def trainWholeInSlices(setup: D2GSetup, slices: Int): Unit =
       case (image, nodeClass, startX, startY, endX, endY, relationship, subject, obj) =>
         val target = FloorplanRecord(FloorplanNodes(nodeClass, startX, startY, endX, endY), FloorplanEdges(relationship, subject, obj))
         val scored = model.logits(image, target, asked)
-        nodeLoss(scored.nodes, target.nodes) + edgeLoss(scored.edges, target)
+        nodeLoss(scored.nodes, target.nodes) + numberingLoss(scored.numbers, target.nodes, VType[Float32]) + edgeLoss(scored.edges, target)
     .mean
 
   type Scaled = (Tensor0[Float32], Grad[D2G.Params[Float32]])
