@@ -26,10 +26,6 @@ case class D2GSetup(
 
     // Train configuration
     checkpointRoot: String,
-    /** The run of a [[d2s.floorplan.model.D2S]] whose newest checkpoint writes the nodes. Its
-      * weights stay as they are: only the relationships are trained.
-      */
-    nodesFrom: String,
     /** 200k steps of 512 plans, about 228 passes over the training split: 10k steps of warmup, 150k
       * at the full learning rate and a 40k cooldown, with a checkpoint every 10k.
       */
@@ -63,7 +59,6 @@ object D2GSetup:
   def apply(corpus: FloorplanCorpus, size: D2SModelConfiguration): D2GSetup = D2GSetup(
     corpus = corpus,
     checkpointRoot = s"${Runs.checkpointDir}/d2g/${corpus.name}-${size.name}",
-    nodesFrom = s"${sys.env.getOrElse("NODES_DIR", Runs.checkpointDir)}/d2s/${corpus.name}-${size.name}",
     numLayers = size.numLayers,
     numHeads = size.numHeads,
     embedding = size.embedding

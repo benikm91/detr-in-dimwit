@@ -40,7 +40,7 @@ class D2G[V: IsFloating](params: D2G.Params[V]):
   val set = D2S(params.set)
   val encodeDocument = set.encodeDocument
   val nodeHead = set.nodeHead
-  private val numberHead = AffineLayer(params.edges.numbering)
+  private val numberHead = AffineLayer(params.numbering)
 
   private val embedEdges = EdgeEmbedder(params.edges.embedder)
   private val edgePosition = LearnedAbsolutePositionalInjector(params.edges.positions)
@@ -169,8 +169,10 @@ object D2G:
     given tensorTree[V]: TensorTree[EdgeQueryLogits[V]] = TensorTree.derived
     given tree[V]: TreeOf[EdgeQueryLogits[V], V] = TreeOf.derived
 
+  /** @param numbering The number each node is written with: the relationships name nodes by it. */
   case class Params[V](
       set: D2S.Params[V],
+      numbering: AffineLayer.Params[Embedding, NodeNumber, V],
       edges: Params.EdgeParams[V]
   )
 
@@ -179,22 +181,13 @@ object D2G:
     given tensorTree: TensorTree[Params[Float32]] = TensorTree.derived
     given tree: TreeOf[Params[Float32], Float32] = TreeOf.derived
 
-    /** Everything the relationships add to the [[D2S]], the numbers of the nodes among it: the
-      * relationships name nodes by them.
-      */
     case class EdgeParams[V](
-        numbering: AffineLayer.Params[Embedding, NodeNumber, V],
         decoder: EdgeDecoder.Params[Embedding, Embedding, V],
         embedder: EdgeEmbedder.Params[V],
         head: EdgeHead.Params[V],
         queries: Tensor2[PoolQuery, Embedding, V],
         positions: LearnedAbsolutePositionalInjector.Params[Edge, Embedding, V]
     )
-
-    object EdgeParams:
-
-      given tensorTree: TensorTree[EdgeParams[Float32]] = TensorTree.derived
-      given tree: TreeOf[EdgeParams[Float32], Float32] = TreeOf.derived
 
     /** @param nodes  How many nodes of a record the model can hold. One more than the most any
       *               record of the data draws, so that the last prediction embedding has somewhere
@@ -226,8 +219,8 @@ object D2G:
 
       Params(
         set = D2S.Params.init(numLayers, numHeads, embedding, nodes, queries, canvas, setKey),
+        numbering = AffineLayer.Params.init(embeddingExtent, numberExtent, numberingKey),
         edges = EdgeParams(
-          numbering = AffineLayer.Params.init(embeddingExtent, numberExtent, numberingKey),
           decoder = EdgeDecoder.Params.xavierUniformDepthScaled(numLayers, numHeads, embeddingExtent, embeddingExtent, embeddingMixedExtent, edgeDecoderKey),
           embedder = EdgeEmbedder.Params(
             relationship = VocabularyEmbedder.Params.init(relationshipExtent, embeddingExtent, relationshipKey),

@@ -35,12 +35,12 @@ import syntheticFloorplansDataset.SyntheticFloorplans
 
 import scala.language.implicitConversions
 
-/** Trains every part of a graph transcription model from nothing, as [[trainWhole]] does, for a
-  * batch too big for the GPUs: a step's batch is read in `slices` that are sent through the model
+/** Trains a graph transcription model from nothing, as [[trainTranscriber]] does, for a batch too
+  * big for the GPUs: a step's batch is read in `slices` that are sent through the model
   * one after another, and the step is taken on the gradients summed over them.
   */
-def trainWholeInSlices(setup: D2GSetup, slices: Int): Unit =
-  println(s"training every part, from nothing, in $slices slices a step, $setup")
+def trainTranscriberInSlices(setup: D2GSetup, slices: Int): Unit =
+  println(s"training from nothing, in $slices slices a step, $setup")
 
   dimwit.initialize()
   trait Batch derives Label
@@ -94,7 +94,7 @@ def trainWholeInSlices(setup: D2GSetup, slices: Int): Unit =
       pixels: Tensor3[S, Height, Width, UInt8],
       records: FloorplanRecordBatch[S, Node, Edge],
       linearization: Key,
-      state: D2GWholeTrainState
+      state: D2GTrainState
   ): Scaled =
     val images = drawingsOf(pixels, Axis[Channel])
     val (forThisSlice, forQueries) = linearization.splitToTuple(2)
@@ -104,14 +104,14 @@ def trainWholeInSlices(setup: D2GSetup, slices: Int): Unit =
   val jitSliceGradients = jit(sliceGradients[Batch |@| X])
   val jitAdded = jit((a: Scaled, b: Scaled) => (a._1 + b._1, Grad(a._2.value ++ b._2.value)))
 
-  /** The step of [[trainWhole]], on the cost and gradients of the whole batch. */
-  def gradientStep(summed: Scaled, state: D2GWholeTrainState) =
+  /** The step of [[trainTranscriber]], on the cost and gradients of the whole batch. */
+  def gradientStep(summed: Scaled, state: D2GTrainState) =
     val (scaledCost, scaledGradients) = summed
     val lossScale = state.lossScale
     val gradients = lossScale.unscaled(scaledGradients)
     val (params, optimizerState) = optimizer.update(gradients.clipGlobalNorm(setup.maxGradientNorm), state.params, state.optimizerState)
     val finite = allFinite(gradients)
-    D2GWholeTrainState(
+    D2GTrainState(
       select(finite, params, state.params),
       select(finite, optimizerState, state.optimizerState),
       lossScale.next(finite),
@@ -141,7 +141,7 @@ def trainWholeInSlices(setup: D2GSetup, slices: Int): Unit =
       )
     )
 
-  /** The run's own folder, continued where it already holds checkpoints, as in [[trainWhole]]. */
+  /** The run's own folder, continued where it already holds checkpoints, as in [[trainTranscriber]]. */
   val checkpointer = TensorTreeCheckpointer.latestIn(setup.checkpointRoot) match
     case Some(started) => TensorTreeCheckpointer(started.rootPath, overwrite = true)
     case None          => TensorTreeCheckpointer.newIn(setup.checkpointRoot)
@@ -149,14 +149,14 @@ def trainWholeInSlices(setup: D2GSetup, slices: Int): Unit =
   val initialState =
     if taken == 0 then
       val initialParams = D2G.Params.init(setup.numLayers, setup.numHeads, setup.embedding, setup.nodeSlots, setup.edgeSlots, setup.queryPool, setup.canvas, initKey)
-      D2GWholeTrainState(initialParams, optimizer.init(initialParams), LossScale.initial(), 0, dataKey, 0f)
-    else checkpointer.load[D2GWholeTrainState](taken).getOrElse(sys.error(s"checkpoint $taken of ${checkpointer.rootPath} will not load"))
+      D2GTrainState(initialParams, optimizer.init(initialParams), LossScale.initial(), 0, dataKey, 0f)
+    else checkpointer.load[D2GTrainState](taken).getOrElse(sys.error(s"checkpoint $taken of ${checkpointer.rootPath} will not load"))
   if taken > 0 then println(s"continuing ${checkpointer.rootPath} from step $taken")
   val history = History(checkpointer.rootPath)
-  val lossScaleMonitor = new Monitor[D2GWholeTrainState]:
-    def report(step: Int, state: D2GWholeTrainState): String =
+  val lossScaleMonitor = new Monitor[D2GTrainState]:
+    def report(step: Int, state: D2GTrainState): String =
       f"Loss scale: 2^${math.log(state.lossScale.scale.item) / math.log(2)}%.0f, ${state.skippedSteps.item} steps skipped"
-  val monitor = Monitor.ConcatMonitor[D2GWholeTrainState](List(
+  val monitor = Monitor.ConcatMonitor[D2GTrainState](List(
     Monitor.StepMonitor(),
     Monitor.LossMonitor(_.loss.item),
     Monitor.LearningRateMonitor(schedule),

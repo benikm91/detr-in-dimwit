@@ -17,24 +17,17 @@
 # The batch is split over the GPUs the job gets, so `--gres=gpu:N` sets how much of it each GPU
 # holds, not how big it is. `runs/queue_d2g.sh` asks for as many as the model size needs.
 #
-#   CORPUS=synthetic-floorplans SIZE=s \
+#   CORPUS=synthetic-floorplans-furnished SIZE=s-deep \
 #   CACHE_DIR=$HOME/.detr-cache/corpora \
-#   NODES_DIR=$HOME/.detr-cache/output/<d2s run name>/checkpoints \
 #   OUTPUT_DIR=$HOME/.detr-cache/output/<run name> \
 #     sbatch runs/d2g.sh train
 #
-# A run of `train` is fine-tuned, every part of it, by the stage of its own, from one of its
-# checkpoints; it is scored by eval and test as any other:
+# A run of `train` is fine-tuned by the stage of its own, from one of its checkpoints; it is scored
+# by eval and test as any other:
 #
 #   FINETUNE_FROM=$HOME/.detr-cache/output/<run name>/checkpoints/d2g/<...>/<step>.pkl \
 #   SIZE=s CACHE_DIR=... OUTPUT_DIR=$HOME/.detr-cache/output/<new run name> \
 #     sbatch runs/d2g.sh finetune
-#
-# `scratch` trains every part together from nothing instead, with no d2s run below it:
-#
-#   CORPUS=synthetic-floorplans-furnished SIZE=s-deep CACHE_DIR=... \
-#   OUTPUT_DIR=$HOME/.detr-cache/output/<run name> \
-#     sbatch runs/d2g.sh scratch
 #
 # A batch too big for the GPUs is taken in SLICES, one after another, each step on the gradients of
 # them all: SLICES=2 holds half the batch at a time.
@@ -44,24 +37,18 @@
 # OUTPUT_DIR is where `d2g-<corpus>-<size>-<split>.csv` ends up: what is left of the job once the
 # instance is wiped. CHECKPOINT_DIR is where the checkpoints go, under OUTPUT_DIR unless it is set
 # otherwise: the scoring job reads them back, and they are yours to delete once it has.
-# NODES_DIR holds the checkpoints of the d2s run, of the same corpus, size and order, whose nodes the
-# relationships are trained on; its weights stay as they are.
 
 set -euo pipefail
 
-STAGE="${1:?say which stage to run: train, scratch, finetune, eval, test or draw}"
-[[ $STAGE == train || $STAGE == scratch || $STAGE == finetune || $STAGE == eval || $STAGE == test || $STAGE == draw ]] || { echo "no stage named '$STAGE': train, scratch, finetune, eval, test or draw" >&2; exit 2; }
+STAGE="${1:?say which stage to run: train, finetune, eval, test or draw}"
+[[ $STAGE == train || $STAGE == finetune || $STAGE == eval || $STAGE == test || $STAGE == draw ]] || { echo "no stage named '$STAGE': train, finetune, eval, test or draw" >&2; exit 2; }
 
 : "${CACHE_DIR:?set CACHE_DIR to a directory that outlives the job, where the corpora are cached}"
 : "${OUTPUT_DIR:?set OUTPUT_DIR to a directory that outlives the job, where the metrics are written}"
 export CACHE_DIR OUTPUT_DIR
 export CHECKPOINT_DIR="${CHECKPOINT_DIR:-$OUTPUT_DIR/checkpoints}"
-# Each training stage reads a run that is already there, mounted into the container.
+# Fine-tuning reads a run that is already there, mounted into the container.
 mounts=()
-if [[ $STAGE == train ]]; then
-  : "${NODES_DIR:?set NODES_DIR to the checkpoints of the d2s run that writes the nodes}"
-  mounts+=(--mount=type=bind,source="$NODES_DIR",destination=/nodes,readonly)
-fi
 if [[ $STAGE == finetune ]]; then
   : "${FINETUNE_FROM:?set FINETUNE_FROM to the checkpoint of the d2g run to fine-tune}"
   mounts+=(--mount=type=bind,source="$(dirname "$FINETUNE_FROM")",destination=/finetuned,readonly)
@@ -75,7 +62,7 @@ export SIZE="${SIZE:-s}"
 # Which seed a run trains from, so that a setting can be run again: SEED=1 for a repeat.
 export SEED="${SEED:-0}"
 
-# Which order a run writes the nodes of a record in, the one of the d2s run below it — the names
+# Which order a run writes the nodes of a record in — the names
 # `d2s.floorplan.NodeOrder.named` knows: free, walls-first or walls-last.
 export ORDER="${ORDER:-free}"
 
@@ -106,7 +93,7 @@ continueLater() {
   scontrol requeue "$SLURM_JOB_ID"
 }
 # Any other stage has nothing to carry on from, so it ignores the warning and runs to the limit.
-if [[ $STAGE == train || $STAGE == scratch || $STAGE == finetune ]]; then trap continueLater USR1; else trap '' USR1; fi
+if [[ $STAGE == train || $STAGE == finetune ]]; then trap continueLater USR1; else trap '' USR1; fi
 
 module load sarus/1.6.4
 
@@ -143,7 +130,6 @@ sarus run \
     export HF_HUB_CACHE=/cache/huggingface-cache
     # Where a run keeps its checkpoints, and where scoring them writes the CSV.
     export CHECKPOINT_DIR=/checkpoints
-    export NODES_DIR=/nodes
     export OUTPUT_DIR=/output
 
     cd /usr/src
@@ -156,7 +142,7 @@ sarus run \
     # What produced the metrics beside it: the commits every part of the stack was built from, the
     # JAX that ran them, and the GPUs they ran on. Written before training, so that a run cut short
     # still says what it was.
-    if [[ $stage == train || $stage == scratch || $stage == finetune ]]; then
+    if [[ $stage == train || $stage == finetune ]]; then
       jaxVersion="$(uv run python -c "import jax; print(jax.__version__)" 2>/dev/null || echo unknown)"
       gpus="$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | paste -sd ";" - || true)"
       [[ -n $gpus ]] || gpus=unknown
@@ -188,10 +174,9 @@ JSON
     fi
 
     case "$stage" in
-      train) sbt "d2g/runMain d2gTrain $corpus $size $order $relationshipOrder $seed" ;;
-      scratch)
-        if [[ $slices == 1 ]]; then sbt "d2g/runMain d2gTrainFromScratch $corpus $size $order $relationshipOrder $seed"
-        else sbt "d2g/runMain d2gTrainFromScratchInSlices $corpus $size $order $relationshipOrder $seed $slices"; fi ;;
+      train)
+        if [[ $slices == 1 ]]; then sbt "d2g/runMain d2gTrain $corpus $size $order $relationshipOrder $seed"
+        else sbt "d2g/runMain d2gTrainInSlices $corpus $size $order $relationshipOrder $seed $slices"; fi ;;
       finetune) sbt "d2g/runMain d2gFineTune $corpus $size $order $relationshipOrder $seed /finetuned/$(basename "$finetuneFrom")" ;;
       eval) sbt "d2g/runMain d2gEval $corpus $size" ;;
       test) sbt "d2g/runMain d2gTest $corpus $size" ;;
@@ -216,7 +201,7 @@ queueNext() {
   echo "queued $1 as $nextId"
 }
 case "$STAGE" in
-  train | scratch | finetune)
+  train | finetune)
     echo "job finished, checkpoints in $CHECKPOINT_DIR"
     queueNext eval
     ;;

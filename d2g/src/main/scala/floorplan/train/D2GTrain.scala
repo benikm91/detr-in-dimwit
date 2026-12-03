@@ -38,7 +38,7 @@ import syntheticFloorplansDataset.SyntheticFloorplans
 import java.nio.file.Path
 import scala.language.implicitConversions
 
-case class D2GWholeTrainState(
+case class D2GTrainState(
     params: D2G.Params[Float32],
     optimizerState: LearningRateSchedulerState[D2G.Params[Float32], AdamState],
     lossScale: LossScale,
@@ -47,23 +47,27 @@ case class D2GWholeTrainState(
     loss: Tensor0[Float32]
 )
 
-/** The parameters of a checkpoint of either trainer, whatever else its state holds: a checkpoint
-  * is read by position, and both states hold their parameters first.
+/** The parameters of a checkpoint, without the optimizer's state: a checkpoint is read by position,
+  * and the state holds its parameters first.
   */
 case class SavedParams(params: D2G.Params[Float32])
 
-/** Trains every part of a graph transcription model on the synthetic floor plans — the document
-  * encoder and the nodes as much as the relationships — at the cost of the nodes plus that of the
-  * relationships.
+/** Trains a graph transcription model on the synthetic floor plans, every part of it together, at
+  * the cost of the nodes, their numbers and the relationships.
   *
-  * Otherwise a step is the one of [[trainTranscriber]], but the model runs in Float32.
+  * Every step draws a fresh linearization of every drawing's record, so the same drawing is seen
+  * with its nodes in a different order each time it comes round — which is the point: an order
+  * the loss does not commit to is an order the model cannot learn to rely on.
   *
-  * @param startingFrom A checkpoint of a model to train further, such as one whose relationships
-  *                     were trained on nodes that did not move; with none, the model starts from
+  * The batch is split over the devices: each takes the same step on its share of the drawings, and
+  * the gradients are summed before the parameters move. A run on more GPUs therefore holds less per
+  * device and takes the same steps — how many GPUs a run gets does not change what it learns.
+  *
+  * @param startingFrom A checkpoint of a model to train further; with none, the model starts from
   *                     nothing.
   */
-def trainWhole(setup: D2GSetup, startingFrom: Option[String]): Unit =
-  println(s"training every part, from ${startingFrom.getOrElse("nothing")}, $setup")
+def trainTranscriber(setup: D2GSetup, startingFrom: Option[String]): Unit =
+  println(s"training from ${startingFrom.getOrElse("nothing")}, $setup")
 
   dimwit.initialize()
   trait Batch derives Label
@@ -110,7 +114,7 @@ def trainWhole(setup: D2GSetup, startingFrom: Option[String]): Unit =
   def gradientStep[S: Label](
       pixels: Tensor3[S, Height, Width, UInt8],
       records: FloorplanRecordBatch[S, Node, Edge],
-      state: D2GWholeTrainState
+      state: D2GTrainState
   ) =
     val images = drawingsOf(pixels, Axis[Channel])
     val (nextLinearization, forThisStep, forQueries) = state.linearization.splitToTuple(3)
@@ -121,7 +125,7 @@ def trainWhole(setup: D2GSetup, startingFrom: Option[String]): Unit =
     val gradients = lossScale.unscaled(scaledGradients)
     val (params, optimizerState) = optimizer.update(gradients.clipGlobalNorm(setup.maxGradientNorm), state.params, state.optimizerState)
     val finite = allFinite(gradients)
-    D2GWholeTrainState(
+    D2GTrainState(
       select(finite, params, state.params),
       select(finite, optimizerState, state.optimizerState),
       lossScale.next(finite),
@@ -153,8 +157,11 @@ def trainWhole(setup: D2GSetup, startingFrom: Option[String]): Unit =
       )
     )
 
-  /** The run's own folder, continued where it already holds checkpoints, as in [[trainTranscriber]]:
-    * `startingFrom` only matters to a run that has none yet.
+  /** The run's own folder, continued where it already holds checkpoints: a job that runs out of
+    * time puts itself back in the queue, and what starts again carries on from the newest one. The
+    * schedule rides along in the optimizer's state, so the cooldown still falls where it was always
+    * going to. Writing into a folder that is already there is what `overwrite` allows; it adds
+    * checkpoints and removes none. `startingFrom` only matters to a run that has none yet.
     */
   val checkpointer = TensorTreeCheckpointer.latestIn(setup.checkpointRoot) match
     case Some(started) => TensorTreeCheckpointer(started.rootPath, overwrite = true)
@@ -165,15 +172,15 @@ def trainWhole(setup: D2GSetup, startingFrom: Option[String]): Unit =
       val initialParams = startingFrom match
         case Some(checkpoint) => TensorTreeIO.load[SavedParams](Path.of(checkpoint)).params
         case None             => D2G.Params.init(setup.numLayers, setup.numHeads, setup.embedding, setup.nodeSlots, setup.edgeSlots, setup.queryPool, setup.canvas, initKey)
-      D2GWholeTrainState(initialParams, optimizer.init(initialParams), LossScale.initial(), 0, dataKey, 0f)
-    else checkpointer.load[D2GWholeTrainState](taken).getOrElse(sys.error(s"checkpoint $taken of ${checkpointer.rootPath} will not load"))
+      D2GTrainState(initialParams, optimizer.init(initialParams), LossScale.initial(), 0, dataKey, 0f)
+    else checkpointer.load[D2GTrainState](taken).getOrElse(sys.error(s"checkpoint $taken of ${checkpointer.rootPath} will not load"))
   if taken > 0 then println(s"continuing ${checkpointer.rootPath} from step $taken")
   val history = History(checkpointer.rootPath)
   /** Steps skipped all through a run mean the forward pass overflows, which no scale can fix. */
-  val lossScaleMonitor = new Monitor[D2GWholeTrainState]:
-    def report(step: Int, state: D2GWholeTrainState): String =
+  val lossScaleMonitor = new Monitor[D2GTrainState]:
+    def report(step: Int, state: D2GTrainState): String =
       f"Loss scale: 2^${math.log(state.lossScale.scale.item) / math.log(2)}%.0f, ${state.skippedSteps.item} steps skipped"
-  val monitor = Monitor.ConcatMonitor[D2GWholeTrainState](List(
+  val monitor = Monitor.ConcatMonitor[D2GTrainState](List(
     Monitor.StepMonitor(),
     Monitor.LossMonitor(_.loss.item),
     Monitor.LearningRateMonitor(schedule),

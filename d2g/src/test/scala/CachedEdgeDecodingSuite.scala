@@ -87,8 +87,8 @@ class CachedEdgeDecodingSuite extends munit.FunSuite:
         positions = untrained.set.nodes.positions.copy(positionalEmbeddings = standingOut),
         head = untrained.set.nodes.head.copy(nodeClass =
           nodeClassHead.copy(bias = nodeClassHead.bias.set(Axis[FloorplanClasses].at(FloorplanClass.NoNode.id))(-100f))))),
+      numbering = untrained.numbering.copy(weight = readBack, bias = Tensor.like(untrained.numbering.bias).fill(0f)),
       edges = untrained.edges.copy(
-        numbering = untrained.edges.numbering.copy(weight = readBack, bias = Tensor.like(untrained.edges.numbering.bias).fill(0f)),
         head = untrained.edges.head.copy(relationship =
           relationshipHead.copy(bias = relationshipHead.bias.set(Axis[FloorplanRelationships].at(FloorplanRelationship.NoRelationship.id))(-100f))))
     )
