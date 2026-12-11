@@ -149,12 +149,30 @@ case class FloorplanEdges[Edge](
     obj: Tensor1[Edge, Int32]
 ):
 
-  /** Every relationship's rank in `kindRank`, by what it is and the class of the node it starts
-    * from, which is one of `nodeClass`.
+  /** Every relationship's rank in `kindRank`, by what it is and the classes of the two nodes it
+    * relates, which are among `nodeClass`.
     */
-  def ranked[Node: Label](kindRank: Tensor2[FloorplanRelationships, FloorplanClasses, Float32], nodeClass: Tensor1[Node, Int32])(using Label[Edge]): Tensor1[Edge, Float32] =
-    zipvmap(Axis[Edge])(relationship, nodeClass.slice(Axis[Node].at(subject))):
-      case (related, startsFrom) => kindRank.slice(Axis[FloorplanRelationships].at(related)).slice(Axis[FloorplanClasses].at(startsFrom))
+  def ranked[Node: Label](kindRank: FloorplanKindRank, nodeClass: Tensor1[Node, Int32])(using Label[Edge]): Tensor1[Edge, Float32] =
+    zipvmap(Axis[Edge])(relationship, nodeClass.slice(Axis[Node].at(subject)), nodeClass.slice(Axis[Node].at(obj))):
+      case (related, startsFrom, endsAt) =>
+        kindRank
+          .slice(Axis[FloorplanRelationships].at(related))
+          .slice(Axis[FloorplanClasses].at(startsFrom))
+          .slice(Axis[Prime[FloorplanClasses]].at(endsAt))
+
+/** Where a relationship comes in a record, lowest first, by what it is, the class of the node it
+  * starts from and the class of the node it ends at.
+  */
+type FloorplanKindRank = Tensor3[FloorplanRelationships, FloorplanClasses, Prime[FloorplanClasses], Float32]
+
+object FloorplanKindRank:
+
+  def of(rank: (FloorplanRelationship, FloorplanClass, FloorplanClass) => Float): FloorplanKindRank =
+    Tensor3(Axis[FloorplanRelationships], Axis[FloorplanClasses], Axis[Prime[FloorplanClasses]], VType[Float32])
+      .fromArray(FloorplanRelationship.values.map(related => FloorplanClass.values.map(startsFrom => FloorplanClass.values.map(endsAt => rank(related, startsFrom, endsAt)))))
+
+  /** Every kind of relationship ranked the same. */
+  def anyKind: FloorplanKindRank = of((_, _, _) => 0f)
 
 /** What a floor plan's drawing encodes: its nodes, and the relationships between them. */
 case class FloorplanRecord[Node, Edge](nodes: FloorplanNodes[Node], edges: FloorplanEdges[Edge])
@@ -188,7 +206,7 @@ case class FloorplanRecordBatch[S, Node, Edge](
       nodeSlots: AxisExtent[Node],
       edgeSlots: AxisExtent[Edge],
       classRank: Tensor1[FloorplanClasses, Float32] = FloorplanClass.indicator(VType[Float32])(!_.isNode),
-      kindRank: Tensor2[FloorplanRelationships, FloorplanClasses, Float32] = FloorplanRecordBatch.anyKind
+      kindRank: FloorplanKindRank = FloorplanKindRank.anyKind
   )(using Label[S], Label[Node], Label[Edge]): FloorplanRecordBatch[S, Node, Edge] =
     val plans = nodeClass.shape.extent(Axis[S])
     val (heldNodes, heldEdges) = (nodeClass.shape(Axis[Node]), relationship.shape(Axis[Edge]))
@@ -234,10 +252,6 @@ case class FloorplanRecordBatch[S, Node, Edge](
     FloorplanRecordBatch(classes, startXs, startYs, endXs, endYs, relationships, subjects, objs)
 
 object FloorplanRecordBatch:
-
-  /** Every kind of relationship ranked the same. */
-  def anyKind: Tensor2[FloorplanRelationships, FloorplanClasses, Float32] =
-    Tensor(Shape2(Axis[FloorplanRelationships] -> FloorplanRelationship.values.size, Axis[FloorplanClasses] -> FloorplanClass.values.size), VType[Float32]).fill(0f)
 
   /** A batch of records laid out in order, along `batch`. */
   def of[S: Label, Node: Label, Edge: Label](records: Seq[FloorplanGraph], batch: Axis[S], nodes: AxisExtent[Node], edges: AxisExtent[Edge]): FloorplanRecordBatch[S, Node, Edge] =

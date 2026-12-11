@@ -81,8 +81,8 @@ export SEED="${SEED:-0}"
 if [[ $CORPUS == synthetic-floorplans* ]]; then export ORDER="${ORDER:-free}"; else export ORDER="${ORDER:-simplest-first}"; fi
 
 # Which order a run writes the relationships of a record in — the names
-# `d2gpointer.floorplan.RelationshipOrder.named` or `d2gpointer.sketch.RelationshipOrder.named` knows: free or
-# by-kind.
+# `d2gpointer.floorplan.RelationshipOrder.named` knows (free, by-kind or by-room-kind) on floor plans,
+# `d2gpointer.sketch.RelationshipOrder.named` (free or by-kind) on drawings.
 export RELATIONSHIP_ORDER="${RELATIONSHIP_ORDER:-free}"
 
 export SLICES="${SLICES:-1}"

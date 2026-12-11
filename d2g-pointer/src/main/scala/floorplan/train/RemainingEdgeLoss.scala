@@ -33,8 +33,8 @@ class RemainingEdgeLoss[V: IsFloating](vtype: VType[V], written: RelationshipOrd
     val taken = holdsEdge.sum
     val remaining = triu(Tensor(pairs, vtype).fill(1f)) *! holdsEdge.relabelTo(Axis[Candidate])
     val candidates = written match
-      case RelationshipOrder.Free   => remaining
-      case RelationshipOrder.ByKind =>
+      case RelationshipOrder.Free                                  => remaining
+      case RelationshipOrder.ByKind | RelationshipOrder.ByRoomKind =>
         val kind = target.ranked(written.kindRank, record.nodes.nodeClass)
         val sameKind = kind.vmap(Axis[Edge])(own => kind.relabelTo(Axis[Candidate]) elementEquals_! own)
         remaining * sameKind.asFloat(vtype)

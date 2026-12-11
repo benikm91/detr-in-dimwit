@@ -1,11 +1,8 @@
 package d2g.floorplan
 
-import dimwit.*
 import syntheticFloorplansDataset.FloorplanClass
-import syntheticFloorplansDataset.FloorplanClasses
-import syntheticFloorplansDataset.FloorplanRecordBatch
+import syntheticFloorplansDataset.FloorplanKindRank
 import syntheticFloorplansDataset.FloorplanRelationship
-import syntheticFloorplansDataset.FloorplanRelationships
 
 /** The order a floor plan's relationships are written down in, one at a time, once its nodes are. */
 enum RelationshipOrder:
@@ -18,20 +15,16 @@ enum RelationshipOrder:
     */
   case ByKind
 
-  /** The rank of a relationship by what it is and the class of the node it starts from, by which
+  /** The rank of a relationship by what it is and the classes of the nodes it relates, by which
     * [[syntheticFloorplansDataset.FloorplanRecordBatch.permuted]] lays a target out in this order.
     */
-  def kindRank: Tensor2[FloorplanRelationships, FloorplanClasses, Float32] = this match
-    case Free   => FloorplanRecordBatch.anyKind
-    case ByKind =>
-      val ranks = FloorplanRelationship.values.toSeq.map: related =>
-        Tensor1(Axis[FloorplanClasses], VType[Float32]).fromArray(FloorplanClass.values.map(startsFrom => (related, startsFrom) match
-          case (FloorplanRelationship.In, FloorplanClass.Window) => 1f
-          case (FloorplanRelationship.In, _)                     => 2f
-          case (FloorplanRelationship.Borders, _)                => 3f
-          case _                                                 => 0f
-        ))
-      stack(ranks, Axis[FloorplanRelationships])
+  def kindRank: FloorplanKindRank = this match
+    case Free   => FloorplanKindRank.anyKind
+    case ByKind => FloorplanKindRank.of:
+        case (FloorplanRelationship.In, FloorplanClass.Window, _) => 1f
+        case (FloorplanRelationship.In, _, _)                     => 2f
+        case (FloorplanRelationship.Borders, _, _)                => 3f
+        case _                                                    => 0f
 
 object RelationshipOrder:
 
