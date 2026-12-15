@@ -1,8 +1,9 @@
 package probe
 
-import d2gpointer.floorplan.config.D2GSetup
-import d2gpointer.floorplan.model.D2G
-import d2gpointer.floorplan.train.SavedParams
+import d2g.floorplan.config.D2GSetup
+import d2g.floorplan.model.D2G
+import d2gpointer.floorplan.config.D2GSetup as D2GPointerSetup
+import d2gpointer.floorplan.model.D2G as D2GPointer
 import d2s.model.PoolQuery
 import d2tok.floorplan.train.D2TokTrainState
 import d2tok.floorplangraph.config.D2TokGraphSetup
@@ -86,12 +87,17 @@ object Frozen:
 
   /** The newest checkpoint of the run a setup names, read as `model` reads it. */
   def apply(model: String, corpus: syntheticFloorplansDataset.FloorplanCorpus, size: String, order: String, relationshipOrder: String): Frozen = model match
-    case "d2g" | "d2g-prediction" =>
-      val setup = D2GSetup(corpus, d2s.config.D2SModelConfiguration.named(size)).copy(
+    case "d2g" =>
+      FrozenD2G(D2GSetup(corpus, d2s.config.D2SModelConfiguration.named(size)).copy(
+        nodeOrder = d2s.floorplan.NodeOrder.named(order),
+        relationshipOrder = d2g.floorplan.RelationshipOrder.named(relationshipOrder)
+      ))
+    case "d2g-pointer" | "d2g-pointer-prediction" =>
+      val setup = D2GPointerSetup(corpus, d2s.config.D2SModelConfiguration.named(size)).copy(
         nodeOrder = d2s.floorplan.NodeOrder.named(order),
         relationshipOrder = d2gpointer.floorplan.RelationshipOrder.named(relationshipOrder)
       )
-      FrozenD2G(setup, predicting = model == "d2g-prediction")
+      FrozenD2GPointer(setup, predicting = model == "d2g-pointer-prediction")
     case "d2tok-graph" =>
       FrozenD2TokGraph(D2TokGraphSetup(corpus, d2tok.config.D2TokModelConfiguration.named(size)).copy(
         nodeOrder = d2tok.floorplan.SequenceOrder.named(order),
@@ -102,7 +108,7 @@ object Frozen:
         nodeOrder = d2tok.floorplan.SequenceOrder.named(order),
         relationshipOrder = d2tok.floorplangraph.RelationshipOrder.named(relationshipOrder)
       ))
-    case _ => sys.error(s"no frozen model named '$model': d2g, d2g-prediction, d2tok-graph, d2tok-twin")
+    case _ => sys.error(s"no frozen model named '$model': d2g, d2g-pointer, d2g-pointer-prediction, d2tok-graph, d2tok-twin")
 
 /** How many plans a model transcribes in one traced computation. */
 private val TranscribedTogether = 32
@@ -143,23 +149,22 @@ private def inContext[P: Label, N: Label, R: Label, E: Label](reading: Reading)(
       .reduce(concatenate(_, _, Axis[Context]))
   (read.map(_._1).reduce(concatenate(_, _, Axis[Context])), stack(holds, Axis[Source]))
 
-/** d2g: the patches of its document encoder, and the steps of its two decoders: the nodes and the
-  * relationships as they carry them, or, `predicting`, a query of the pool at every slot up to the
-  * end, before it answers the node or the relationship there.
+/** d2g: the patches of its document encoder, and the nodes and the relationships as its two decoders
+  * carry them.
   */
-class FrozenD2G(setup: D2GSetup, predicting: Boolean) extends Frozen:
+class FrozenD2G(setup: D2GSetup) extends Frozen:
 
   type Params = D2G.Params[Float32]
   given paramsTree: TensorTree[Params] = D2G.Params.tensorTree
-  type Records = FloorplanRecordBatch[Plan, d2s.Node, d2gpointer.Edge]
+  type Records = FloorplanRecordBatch[Plan, d2s.Node, d2g.Edge]
   given recordsTree: TensorTree[Records] = TensorTree.derived
 
   private val checkpoints = newestOf(setup.checkpointRoot)
-  val params = checkpoints.loadLatest[SavedParams].getOrElse(sys.error(s"no checkpoint in ${checkpoints.rootPath}")).params
-  private val (nodes, edges) = (Axis[d2s.Node] -> setup.nodeSlots, Axis[d2gpointer.Edge] -> setup.edgeSlots)
-  private val transcriber = d2gpointer.floorplan.eval.Transcriber(nodes, edges, TranscribedTogether)
+  val params = checkpoints.loadLatest[d2g.floorplan.train.SavedParams].getOrElse(sys.error(s"no checkpoint in ${checkpoints.rootPath}")).params
+  private val (nodes, edges) = (Axis[d2s.Node] -> setup.nodeSlots, Axis[d2g.Edge] -> setup.edgeSlots)
+  private val transcriber = d2g.floorplan.eval.Transcriber(nodes, edges, TranscribedTogether)
 
-  val name = if predicting then "d2g-prediction" else "d2g"
+  val name = "d2g"
   val checkpoint = checkpoints.iterations.last
   val features = setup.embedding
   val canvas = setup.canvas
@@ -173,6 +178,47 @@ class FrozenD2G(setup: D2GSetup, predicting: Boolean) extends Frozen:
 
   def states(reading: Reading)(params: Params, images: Tensor4[Plan, Width, Height, Channel, Float32], records: Records, at: Tensor1[Plan, Int32]): (Tensor3[Plan, Context, Feature, Float32], Tensor3[Plan, Source, Context, Bool]) =
     val model = D2G(params)
+    val anyQuery = Tensor1(Axis[PoolQuery], VType[Int32]).fromArray(Array(0))
+    val asked = rowsOf(records, at)
+    zipvmap(Axis[Plan])(images.slice(Axis[Plan].at(at)), asked.nodeClass, asked.startX, asked.startY, asked.endX, asked.endY, asked.relationship, asked.subject, asked.obj):
+      case (image, nodeClass, startX, startY, endX, endY, relationship, subject, obj) =>
+        val patches = model.encodeDocument(image)
+        val record = FloorplanRecord(FloorplanNodes(nodeClass, startX, startY, endX, endY), FloorplanEdges(relationship, subject, obj))
+        val (carriedNodes, _, carriedEdges, _) = model.decoded(patches, record, anyQuery, anyQuery)
+        val nodesWritten = !(nodeClass elementEquals_! FloorplanClass.NoNode.id)
+        val edgesWritten = !(relationship elementEquals_! FloorplanRelationship.NoRelationship.id)
+        inContext(reading)(patches, carriedNodes, nodesWritten, carriedEdges, edgesWritten)
+
+/** d2g-pointer: the patches of its document encoder, and the steps of its two decoders: the nodes and the
+  * relationships as they carry them, or, `predicting`, a query of the pool at every slot up to the
+  * end, before it answers the node or the relationship there.
+  */
+class FrozenD2GPointer(setup: D2GPointerSetup, predicting: Boolean) extends Frozen:
+
+  type Params = D2GPointer.Params[Float32]
+  given paramsTree: TensorTree[Params] = D2GPointer.Params.tensorTree
+  type Records = FloorplanRecordBatch[Plan, d2s.Node, d2gpointer.Edge]
+  given recordsTree: TensorTree[Records] = TensorTree.derived
+
+  private val checkpoints = newestOf(setup.checkpointRoot)
+  val params = checkpoints.loadLatest[d2gpointer.floorplan.train.SavedParams].getOrElse(sys.error(s"no checkpoint in ${checkpoints.rootPath}")).params
+  private val (nodes, edges) = (Axis[d2s.Node] -> setup.nodeSlots, Axis[d2gpointer.Edge] -> setup.edgeSlots)
+  private val transcriber = d2gpointer.floorplan.eval.Transcriber(nodes, edges, TranscribedTogether)
+
+  val name = if predicting then "d2g-pointer-prediction" else "d2g-pointer"
+  val checkpoint = checkpoints.iterations.last
+  val features = setup.embedding
+  val canvas = setup.canvas
+
+  def transcribed(images: Seq[Tensor3[Width, Height, Channel, Float32]]): Seq[FloorplanGraph] =
+    images.grouped(TranscribedTogether).flatMap(transcriber(params, _)).toSeq
+
+  def laidOut(plans: Seq[FloorplanGraph], ordered: Option[Key]): Records =
+    val records = FloorplanRecordBatch.of(plans, Axis[Plan], nodes, edges)
+    ordered.fold(records)(records.permuted(_, nodes, edges, setup.nodeOrder.classRank, setup.relationshipOrder.kindRank))
+
+  def states(reading: Reading)(params: Params, images: Tensor4[Plan, Width, Height, Channel, Float32], records: Records, at: Tensor1[Plan, Int32]): (Tensor3[Plan, Context, Feature, Float32], Tensor3[Plan, Source, Context, Bool]) =
+    val model = D2GPointer(params)
     val anyQuery = Tensor1(Axis[PoolQuery], VType[Int32]).fromArray(Array(0))
     val (nodeSlots, edgeSlots) = (Tensor1(nodes.axis).fromRange(0 until nodes.size), Tensor1(edges.axis).fromRange(0 until edges.size))
     val asked = rowsOf(records, at)

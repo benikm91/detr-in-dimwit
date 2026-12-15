@@ -119,6 +119,6 @@ lazy val d2gtok = project
 
 lazy val probe = project
   .in(file("probe"))
-  .dependsOn(d2tok, d2gPointer) // Questions about whole plans, read off the states of a frozen d2g-pointer or d2tok-graph.
+  .dependsOn(d2tok, d2g, d2gPointer) // Questions about whole plans, read off the states of a frozen transcriber.
   .settings(name := "probe")
   .settings(modelSettings)
