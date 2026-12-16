@@ -74,7 +74,7 @@ class FloorplanGraphWordsSuite extends munit.FunSuite:
 
   for
     order <- Seq(SequenceOrder.Random, SequenceOrder.WallsFirst)
-    relationshipOrder <- Seq(RelationshipOrder.Free, RelationshipOrder.ByKind)
+    relationshipOrder <- RelationshipOrder.values.toSeq
   do
     test(s"written in order ${order.name}, relationships $relationshipOrder, a plan reads back as itself"):
       val written = setup.copy(nodeOrder = order, relationshipOrder = relationshipOrder)
@@ -86,10 +86,12 @@ class FloorplanGraphWordsSuite extends munit.FunSuite:
         if order == SequenceOrder.WallsFirst then
           import FloorplanClass.*
           assertEquals(read.nodes.map(_.nodeClass), Seq(OutsideWall, OutsideWall, InsideWall, Door, Window, Living, Kitchen, Bed), s"seed $seed")
-        if relationshipOrder == RelationshipOrder.ByKind then
+        if relationshipOrder != RelationshipOrder.Free then
           import FloorplanRelationship.*
           assertEquals(read.edges.map(_.relationship), Seq(Joined, Joined, In, In, In, Borders, Borders), s"seed $seed")
           assertEquals(read.nodes(read.edges(2).subject).nodeClass, FloorplanClass.Window, s"seed $seed: windows come first among what is in something")
+        if relationshipOrder == RelationshipOrder.ByRoomKind then
+          assertEquals(read.edges.takeRight(2).map(edge => read.nodes(edge.obj).nodeClass), Seq(FloorplanClass.Living, FloorplanClass.Kitchen), s"seed $seed")
         read.nodes
       assert(orders.distinct.size > 1, "the nodes are permuted")
 

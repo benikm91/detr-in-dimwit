@@ -67,7 +67,7 @@ export SEED="${SEED:-0}"
 export ORDER="${ORDER:-free}"
 
 # Which order a run writes the relationships of a record in — the names
-# `d2g.floorplan.RelationshipOrder.named` knows: free or by-kind.
+# `d2g.floorplan.RelationshipOrder.named` knows: free, by-kind or by-room-kind.
 export RELATIONSHIP_ORDER="${RELATIONSHIP_ORDER:-free}"
 
 export SLICES="${SLICES:-1}"

@@ -52,7 +52,8 @@ export SEED="${SEED:-0}"
 
 # Which order a run writes the nodes of a record in, and which order the relationships after them.
 # On floor plans random or walls-first, on drawings random or class: the orders that renumber the
-# relationships along with the nodes. The relationships free or by-kind.
+# relationships along with the nodes. The relationships free or by-kind, and
+# on floor plans also by-room-kind.
 export ORDER="${ORDER:-random}"
 export RELATIONSHIP_ORDER="${RELATIONSHIP_ORDER:-by-kind}"
 

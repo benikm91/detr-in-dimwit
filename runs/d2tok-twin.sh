@@ -50,7 +50,7 @@ export SIZE="${SIZE:-s-deep}"
 export SEED="${SEED:-0}"
 
 # Which order a run writes the nodes of a record in, random or walls-first, and which order the
-# relationships, free or by-kind.
+# relationships, free, by-kind or by-room-kind.
 export ORDER="${ORDER:-walls-first}"
 export RELATIONSHIP_ORDER="${RELATIONSHIP_ORDER:-by-kind}"
 
